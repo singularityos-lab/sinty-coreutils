@@ -1,0 +1,211 @@
+package coreutils
+
+import crypto
+import std.bytes
+import std.text
+import texts
+
+// The unlock method ModemManager names a modem's FCC unlock program
+// after, by its USB vendor, or vendor and product, ids.
+fn fccMethod(name String) String {
+    const table = texts.Split("105b=foxconn|105b:e0ab=foxconn|" +
+        "105b:e0c3=foxconn|1199=sierra|1199:9079=sierra|03f0:4e1d=sierra|" +
+        "413c:81a3=sierra|413c:81a8=sierra|14c3=fm350|14c3:4d75=fm350|" +
+        "2c7c=quectel|2c7c:030a=quectel|2c7c:0313=quectel|" +
+        "2c7c:0314=quectel|2c7c:0801=quectel|1eac:1001=quectel|" +
+        "1eac:1004=quectel|1eac:1007=quectel", 124)
+    var index = 0
+    while index < table.Len() {
+        const entry = texts.Split(table.At(index), 61)
+        index += 1
+        if entry.At(0) == name return text.Copy(entry.At(1))
+    }
+    ""
+}
+
+// Runs the FCC unlock ModemManager asks for, with the modem's D-Bus path
+// and its ports as arguments, or returns -1 when the name is not one.
+fn fccUnlock(name String, given texts.List) i32 {
+    const method = fccMethod(name)
+    if method == "" return -1
+    if method == "fm350" return fm350Unlock(given)
+    if given.Len() < 2 return 1
+    const ports = tail(given)
+    if method == "sierra" {
+        const port = sierraPort(ports)
+        if port == "" return 2
+        return qmiCommand(port, "--dms-set-fcc-authentication")
+    }
+    if method == "quectel" return quectelUnlock(ports)
+    const port = foxconnPort(ports)
+    if port == "" return 2
+    foxconnUnlock(port)
+}
+
+fn quectelUnlock(ports texts.List) i32 {
+    const port = quectelPort(ports)
+    if port == "" return 2
+    var radio = list("--device-open-proxy")
+    radio.Append("--device=/dev/" + port)
+    radio.Append("--quectel-set-radio-state=on")
+    foreground("mbimcli", radio)
+}
+
+// Whether the kernel reports a WWAN port of this type, as in Linux 5.14
+// and newer.
+fn wwanType(port String, kind String) bool {
+    text.Contains(contentOrEmpty("/sys/class/wwan/" + port + "/type"), kind)
+}
+
+fn sierraPort(ports texts.List) String {
+    var index = 0
+    while index < ports.Len() {
+        const port = ports.At(index)
+        index += 1
+        if text.Contains(port, "cdc-wdm") return text.Copy(port)
+    }
+    ""
+}
+
+fn quectelPort(ports texts.List) String {
+    var index = 0
+    while index < ports.Len() {
+        const port = ports.At(index)
+        index += 1
+        if wwanType(port, "MBIM") || holdsIgnoringCase(port, "mbim") ||
+            text.Contains(port, "cdc-wdm") {
+            return text.Copy(port)
+        }
+    }
+    ""
+}
+
+fn foxconnPort(ports texts.List) String {
+    var index = 0
+    while index < ports.Len() {
+        const port = ports.At(index)
+        index += 1
+        if wwanType(port, "MBIM") || holdsIgnoringCase(port, "mbim") {
+            return text.Copy(port)
+        }
+    }
+    ""
+}
+
+fn qmiCommand(port String, operation String) i32 {
+    var arguments = list("--device-open-proxy")
+    arguments.Append("--device=/dev/" + port)
+    arguments.Append(text.Copy(operation))
+    foreground("qmicli", arguments)
+}
+
+// What qmicli prints between single quotes on the lines with a label,
+// one line each.
+fn qmiValue(port String, operation String, label String) String {
+    var arguments = list("qmicli")
+    arguments.Append("--device-open-proxy")
+    arguments.Append("--device=/dev/" + port)
+    arguments.Append(text.Copy(operation))
+    const lines = texts.Lines(captured(arguments).output)
+    var found = texts.NewList()
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        if !text.Contains(line, label) continue
+        const quoted = quotedSpan(line)
+        if quoted != "" {
+            found.Append(texts.Replace(quoted, "'", ""))
+        }
+    }
+    texts.Join(found, "\n")
+}
+
+// The text from the first single quote to the last one, quotes included.
+fn quotedSpan(line String) String {
+    const size = text.ByteLen(line)
+    var first = size
+    var last = size
+    var index u64 = 0
+    while index < size {
+        if texts.ByteAt(line, index) == 39 {
+            if first == size {
+                first = index
+            }
+            last = index
+        }
+        index += 1
+    }
+    if first == size || last == first return ""
+    texts.Slice(line, first, last + 1)
+}
+
+// Drops the last two dot separated parts of each line that has two dots.
+fn withoutLastTwoParts(value String) String {
+    const lines = texts.Lines(value)
+    var kept = texts.NewList()
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        const parts = texts.Split(line, 46)
+        if parts.Len() < 3 {
+            kept.Append(text.Copy(line))
+            continue
+        }
+        const cut = text.ByteLen(parts.At(parts.Len() - 1)) +
+            text.ByteLen(parts.At(parts.Len() - 2)) + 2
+        kept.Append(texts.Slice(line, 0, text.ByteLen(line) - cut))
+    }
+    texts.Join(kept, "\n")
+}
+
+// Unlocks a Foxconn SDX55 with the hashed v2 request, falling back to the
+// v1 request when the hash cannot be made or is refused.
+fn foxconnUnlock(port String) i32 {
+    const hash = foxconnHash(port)
+    var result i32 = 1
+    if hash != "" {
+        result = qmiCommand(port, "--dms-foxconn-set-fcc-authentication-v2=" +
+            hash + ",48")
+        if result != 0 {
+            errorLine("SDX55 FCC unlock v2 failed. Falling back to old " +
+                "unlock method")
+        }
+    }
+    if result == 0 return 0
+    result = qmiCommand(port, "--dms-foxconn-set-fcc-authentication=0")
+    if result != 0 {
+        errorLine("SDX55 FCC unlock v1 failed")
+    }
+    result
+}
+
+// The v2 unlock hash: a static salt, then the MD5 of the firmware
+// versions, the IMEI, the salt and a magic word.
+fn foxconnHash(port String) String {
+    const fallback = ". Falling back to old unlock method"
+    const firmware = withoutLastTwoParts(qmiValue(port,
+            "--dms-foxconn-get-firmware-version=firmware-mcfg", "Version:"))
+    if firmware == "" {
+        errorLine("Could not determine SDX55 firmware version" + fallback)
+        return ""
+    }
+    const apps = qmiValue(port, "--dms-foxconn-get-firmware-version=apps",
+        "Version:")
+    if apps == "" {
+        errorLine("Could not determine SDX55 firmware apps version" +
+            fallback)
+        return ""
+    }
+    const imei = qmiValue(port, "--dms-get-ids", "IMEI:")
+    if imei == "" {
+        errorLine("Could not determine SDX55 IMEI" + fallback)
+        return ""
+    }
+    const digest = crypto.Md5(bytes.FromText(firmware + apps + imei +
+            "salt" + "foxc")) else {
+        return ""
+    }
+    "salt" + texts.Hex(digest)
+}

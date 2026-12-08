@@ -29,6 +29,8 @@ fn dispatch(name String, shown String, given texts.List) i32 {
     if desktop >= 0 return desktop
     const network = networkTool(name, shown, given)
     if network >= 0 return network
+    const modem = fccUnlock(name, given)
+    if modem >= 0 return modem
     errorLine("foundation-coreutils: " + name + ": no such tool")
     127
 }

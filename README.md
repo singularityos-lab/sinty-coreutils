@@ -20,13 +20,14 @@ replaces.
 | `mangohud` | the launcher from MangoHud |
 | `usb-devices` | usb-devices from usbutils |
 | `xdg-user-dir` | xdg-user-dir from xdg-user-dirs |
+| `105b`, `1199`, `14c3`, `2c7c` and their `vendor:product` names | ModemManager's FCC unlock scripts, for `fcc-unlock.d` |
 
 `feed-pager` is internal: `zless` and `zmore` use it to feed the pager.
 
-Where the scripts call other programs, such as `gzip`, `grep`, `ip`, `wg`, `nft`, `ssh` or `curl`,
-the tools call the same programs. They need a shell only for commands written in a configuration:
-`wg-quick` runs the `PreUp`, `PostUp`, `PreDown` and `PostDown` hooks with `sh -c`, and
-`resolvconf` runs `libc_restart` from `resolvconf.conf` the same way.
+Where the scripts call other programs, such as `gzip`, `grep`, `ip`, `wg`, `nft`, `ssh`, `curl`
+or `qmicli`, the tools call the same programs. They need a shell only for commands written in a
+configuration: `wg-quick` runs the `PreUp`, `PostUp`, `PreDown` and `PostDown` hooks with
+`sh -c`, and `resolvconf` runs `libc_restart` from `resolvconf.conf` the same way.
 
 ## Build
 

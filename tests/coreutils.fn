@@ -71,3 +71,26 @@ test "resolvconf applies replace rules in order" {
     expect(replacedValue(rules, "search", "old.lan") == "final.lan")
     expect(replacedValue(rules, "domain", "old.lan") == "old.lan")
 }
+
+test "FCC unlock programs are named after the modem's USB ids" {
+    expect(fccMethod("105b:e0ab") == "foxconn" && fccMethod("1199") == "sierra")
+    expect(fccMethod("413c:81a8") == "sierra" && fccMethod("14c3") == "fm350")
+    expect(fccMethod("1eac:1007") == "quectel" && fccMethod("105c") == "")
+}
+
+test "the Foxconn hash reads qmicli values like the script" {
+    expect(quotedSpan("  Version: '2.43.Q.1.2'") == "'2.43.Q.1.2'")
+    expect(quotedSpan("no quotes") == "" && quotedSpan("one ' only") == "")
+    expect(withoutLastTwoParts("2.43.Q.1.2") == "2.43.Q")
+    expect(withoutLastTwoParts("a.b") == "a.b")
+}
+
+test "the FM350 answer matches the script's printf, xxd and sha256sum" {
+    expect(fm350Response("0x12345678") == "1787294009")
+    expect(fm350Response("0x1") == "3093654045")
+    expect(fm350Response("0xdeadbeef") == "4242922276")
+    expect(firstHexToken("x 0x1A2b 0x55") == "0x1A2b")
+    expect(firstHexToken("no challenge") == "" && firstHexToken("0x") == "")
+    expect(digitRuns("+GTFCCLOCKVER: 1") == "1")
+    expect(paddedHex(1) == "00000001" && paddedHex(4294967296) == "100000000")
+}

@@ -1,0 +1,214 @@
+package coreutils
+
+import linux
+import std.bytes
+import std.text
+import texts
+
+// Unlocks a Fibocom FM350 by answering the challenge it gives over its AT
+// port, up to nine times; with FCC_UNLOCK_DEBUG_LOG=1 everything goes to
+// /var/log/mm-fm350-fcc.log.
+fn fm350Unlock(given texts.List) i32 {
+    if variable("FCC_UNLOCK_DEBUG_LOG") == "1" {
+        const logged = toDebugLog("/var/log/mm-fm350-fcc.log")
+        if logged != 0 return logged
+    }
+    if given.Len() < 2 return 1
+    const port = fm350Port(tail(given))
+    if port == "" return 2
+    const device = "/dev/" + port
+    var attempt u64 = 1
+    while attempt <= 9 {
+        out("Requesting challenge from WWAN modem (attempt #" +
+            decimalText(attempt) + ")")
+        const raw = atCommand(device, "at+gtfcclockgen")
+        if fm350Answer(device, raw) return 0
+        linux.Pause(500)
+        attempt += 1
+    }
+    2
+}
+
+fn toDebugLog(path String) i32 {
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() |
+        linux.AppendFlag()
+    const opened = linux.OpenFile(path, flags, 438) else why {
+        errorLine(path + ": " + upperFirst(linux.Describe(why)))
+        return 2
+    }
+    linux.DuplicateOnto(opened, 1) else {
+        return 2
+    }
+    linux.DuplicateOnto(opened, 2) else {
+        return 2
+    }
+    linux.CloseDescriptor(opened)
+    0
+}
+
+fn fm350Port(ports texts.List) String {
+    var index = 0
+    while index < ports.Len() {
+        const port = ports.At(index)
+        index += 1
+        if wwanType(port, "AT") || holdsIgnoringCase(port, "at") {
+            return text.Copy(port)
+        }
+    }
+    ""
+}
+
+// Answers one challenge; true when the modem unlocked.
+fn fm350Answer(device String, raw String) bool {
+    const challenge = firstHexToken(raw)
+    if challenge == "" {
+        errorLine("Failed to obtain FCC challenge. Got: " + raw)
+        return false
+    }
+    out("Got challenge from modem: " + challenge)
+    const response = fm350Response(challenge)
+    out("Sending response to WWAN modem: " + response)
+    const reply = atCommand(device, "at+gtfcclockver=" + response)
+    if !text.StartsWith(reply, "+GTFCCLOCKVER:") {
+        errorLine("Unlock failed. Got response: " + reply)
+        return false
+    }
+    const result = digitRuns(reply)
+    if result != "1" {
+        errorLine("FCC unlock failed. Got result: " + result)
+        return false
+    }
+    out("FCC unlock succeeded")
+    true
+}
+
+// The response to a challenge: the challenge as eight hex digits and the
+// vendor id hash, decoded to bytes, hashed with SHA-256, and the first
+// four bytes of the digest read as a decimal number.
+fn fm350Response(challenge String) String {
+    const value = texts.ParseUnsigned(texts.Slice(challenge, 2,
+            text.ByteLen(challenge)), 16, 64) else {
+        return "0"
+    }
+    const combined = paddedHex(value) + "3df8c719"
+    const decoded = texts.FromHex(combined) else {
+        return "0"
+    }
+    const digest = bytes.SumSha256(decoded) else {
+        return "0"
+    }
+    var number u64 = 0
+    var index usize = 0
+    while index < 4 {
+        number = number * 256 + u64.From(digest[index])
+        index += 1
+    }
+    decimalText(number)
+}
+
+// A number in lower-case hex, at least eight digits wide.
+fn paddedHex(value u64) String {
+    const digits = "0123456789abcdef"
+    var shown = ""
+    var rest = value
+    while rest > 0 || text.ByteLen(shown) < 8 {
+        const digit = rest % 16
+        shown = texts.Slice(digits, digit, digit + 1) + shown
+        rest = rest / 16
+    }
+    shown
+}
+
+fn firstHexToken(value String) String {
+    const found = text.Find(value, "0x")
+    match found {
+        Some(at): {
+            var end = at + 2
+            while end < text.ByteLen(value) &&
+                isHexDigit(texts.ByteAt(value, end), "0123456789abcdefABCDEF") {
+                end += 1
+            }
+            if end == at + 2 return ""
+            texts.Slice(value, at, end)
+        }
+        None: ""
+    }
+}
+
+// Every run of digits, one a line, as grep -o prints them.
+fn digitRuns(value String) String {
+    var runs = texts.NewList()
+    var start = text.ByteLen(value)
+    var index u64 = 0
+    while index <= text.ByteLen(value) {
+        var digit = false
+        if index < text.ByteLen(value) {
+            const byte = texts.ByteAt(value, index)
+            digit = byte >= 48 && byte <= 57
+        }
+        if digit && start == text.ByteLen(value) {
+            start = index
+        }
+        if !digit && start < index {
+            runs.Append(texts.Slice(value, start, index))
+            start = text.ByteLen(value)
+        }
+        index += 1
+    }
+    texts.Join(runs, "\n")
+}
+
+// Sends an AT command and returns the second line the modem answers, the
+// first being the echo of the command; nothing when the port fails.
+fn atCommand(device String, request String) String {
+    const opened = linux.OpenToUpdate(device) else why {
+        errorLine(device + ": " + upperFirst(linux.Describe(why)))
+        return ""
+    }
+    const sent = linux.WriteAll(opened, bytes.FromText(request + "\r"))
+    match sent {
+        Ok: {}
+        Err(why): {
+            errorLine(device + ": " + upperFirst(linux.Describe(why)))
+        }
+    }
+    const echoed = readLine(opened)
+    const answer = readLine(opened)
+    linux.CloseDescriptor(opened)
+    if echoed == "" && answer == "" return ""
+    answer
+}
+
+// Reads one line as the shell's read does: blanks trimmed at both ends and
+// each backslash dropped in front of the byte it escapes.
+fn readLine(descriptor i32) String {
+    var line = text.NewBuilder()
+    var escaped = false
+    while true {
+        const got = linux.ReadSome(descriptor, 1) else {
+            break
+        }
+        const size = got.Len() else {
+            break
+        }
+        if size == 0 break
+        const byte = got.At(0) else {
+            break
+        }
+        if byte == 10 && escaped {
+            escaped = false
+            continue
+        }
+        if byte == 10 break
+        if byte == 92 && !escaped {
+            escaped = true
+            continue
+        }
+        escaped = false
+        put(&line, texts.Lossy(got))
+    }
+    const made = line.Finish() else {
+        return ""
+    }
+    trimBlanks(made)
+}

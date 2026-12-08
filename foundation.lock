@@ -1,12 +1,15 @@
 format foundation.lock/v1
 root coreutils 0.1.0
 target linux
+package crypto 0.1.6 sha256:af394b949e7ef9a2b733c315a0b6885c4975d648450dcf87ee28ace3735d3842 registry foundation
 package linux 0.2.18 sha256:9513889ccdc4406297351ebeedf0f487e7f0c2b607a054756ab7fcba2e242112 registry foundation
 package sysfiles 0.1.5 sha256:be21c7606b41621a88bd5ba5298d55ed69b616302b321cd05861dfc69a7d67a3 registry foundation
 package texts 0.1.13 sha256:ab79182f14549ba1a68f6a2b6538d8a146d5d1ae2da0faaadceecc5fdee9231f registry foundation
+edge coreutils crypto
 edge coreutils linux
 edge coreutils sysfiles
 edge coreutils texts
+edge crypto texts
 edge linux texts
 edge sysfiles linux
 edge sysfiles texts
