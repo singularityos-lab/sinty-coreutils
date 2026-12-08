@@ -1,8 +1,8 @@
 package coreutils
 
 import std.fs
-import sysfiles
 import std.text
+import sysfiles
 import texts
 
 // gamemoderun PROGRAM...: runs a program with libgamemodeauto preloaded.

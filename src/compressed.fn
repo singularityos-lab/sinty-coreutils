@@ -376,117 +376,162 @@ fn readGrepOptions(tool packedTool, given texts.List) grepRequest {
         patternFile = ""
         stop = -1
     }
-    var carry = ""
-    var at = 0
-    while at < given.Len() || carry != "" {
-        var option = ""
-        if carry != "" {
-            option = carry
-            carry = ""
-        }
-        if option == "" {
-            option = text.Copy(given.At(at))
-            at += 1
-        }
-        var argument = ""
-        var hasArgument = false
-        if clustered(option) {
-            const head = clusterHead(option)
-            carry = "-" + texts.Slice(option, head, text.ByteLen(option))
-            option = texts.Slice(option, 0, head)
-        }
-        if takesArgument(option) {
-            if at >= given.Len() {
-                errorLine(tool.shown + ": " + option +
-                    " option requires an argument")
-                request.stop = 2
-                return request
-            }
-            argument = text.Copy(given.At(at))
-            hasArgument = true
-            at += 1
-        }
-        if text.StartsWith(option, "-f") && option != "-f" &&
-            !text.StartsWith(option, "--") {
-            argument = texts.Slice(option, 2, text.ByteLen(option))
-            hasArgument = true
-            option = "-f"
-        }
-        if text.StartsWith(option, "--file=") {
-            argument = texts.Slice(option, 7, text.ByteLen(option))
-            hasArgument = true
-            option = "--file"
-        }
-        if option == "--" {
-            while at < given.Len() {
-                request.operands.Append(text.Copy(given.At(at)))
-                at += 1
-            }
-            break
-        }
-        if !text.StartsWith(option, "-") || option == "-" {
-            request.operands.Append(text.Copy(option))
-            if isSet("POSIXLY_CORRECT") {
-                while at < given.Len() {
-                    request.operands.Append(text.Copy(given.At(at)))
-                    at += 1
-                }
-                break
-            }
+    var cursor = grepCursor { at = 0 carry = "" }
+    while (cursor.at < given.Len() || cursor.carry != "") &&
+        request.stop < 0 {
+        const option = nextGrepWord(given, &cursor)
+        if option == "--" || !text.StartsWith(option, "-") || option == "-" {
+            if grepOperand(&request, option, given, &cursor) break
             continue
         }
-        if unsupportedGrepOption(option) {
-            errorLine(tool.shown + ": " + option + ": option not supported")
-            request.stop = 2
-            return request
-        }
-        if text.StartsWith(option, "-e") || text.StartsWith(option, "--reg") {
-            request.havePattern = true
-        }
-        if option == "-f" || option == "--file" {
-            if !isRegularFile(argument) {
-                if !keepPatterns(&request, argument) {
-                    request.stop = 2
-                    return request
-                }
-                continue
-            }
-            request.havePattern = true
-        }
-        if isPrefixOf(option, "--help", 3) {
-            out(grepHelp(tool))
-            request.stop = 0
-            return request
-        }
-        if option == "-H" || isPrefixOf(option, "--with-filename", 4) {
-            request.withFilename = true
-            continue
-        }
-        if option == "-l" || text.StartsWith(option, "--files-with-") {
-            request.listMatches = true
-        }
-        if option == "-L" || text.StartsWith(option, "--files-witho") {
-            request.listMisses = true
-        }
-        if option == "-h" || text.StartsWith(option, "--no-f") {
-            request.noFilename = true
-        }
-        if option == "-V" || isPrefixOf(option, "--version", 3) {
-            out(grepVersion(tool))
-            request.stop = 0
-            return request
-        }
-        request.arguments.Append(text.Copy(option))
-        if hasArgument {
-            request.arguments.Append(text.Copy(argument))
-        }
+        grepOption(tool, &request, option, given, &cursor)
     }
+    if request.stop >= 0 return request
     if request.patternFile != "" {
         request.arguments.Append("-f")
         request.arguments.Append(text.Copy(request.patternFile))
         request.havePattern = true
     }
     request
+}
+
+// Where readGrepOptions is in its arguments, with the rest of a cluster of
+// short options still to read.
+struct grepCursor {
+    at i32
+    carry String
+}
+
+// The next option, taking clustered short options apart one at a time.
+fn nextGrepWord(given texts.List, &cursor grepCursor) String {
+    var option = ""
+    if cursor.carry != "" {
+        option = text.Copy(cursor.carry)
+        cursor.carry = ""
+    }
+    if option == "" {
+        option = text.Copy(given.At(cursor.at))
+        cursor.at += 1
+    }
+    if clustered(option) {
+        const head = clusterHead(option)
+        cursor.carry = "-" + texts.Slice(option, head, text.ByteLen(option))
+        option = texts.Slice(option, 0, head)
+    }
+    option
+}
+
+// Takes a file operand, or all that remain after -- or under
+// POSIXLY_CORRECT; true when no options can follow.
+fn grepOperand(
+    &request grepRequest,
+    option String,
+    given texts.List,
+    &cursor grepCursor
+) bool {
+    if option != "--" {
+        request.operands.Append(text.Copy(option))
+        if !isSet("POSIXLY_CORRECT") return false
+    }
+    while cursor.at < given.Len() {
+        request.operands.Append(text.Copy(given.At(cursor.at)))
+        cursor.at += 1
+    }
+    true
+}
+
+fn grepOption(
+    tool packedTool,
+    &request grepRequest,
+    word String,
+    given texts.List,
+    &cursor grepCursor
+) void {
+    var option = text.Copy(word)
+    var argument = ""
+    var hasArgument = false
+    if takesArgument(option) {
+        if cursor.at >= given.Len() {
+            errorLine(tool.shown + ": " + option +
+                " option requires an argument")
+            request.stop = 2
+            return
+        }
+        argument = text.Copy(given.At(cursor.at))
+        hasArgument = true
+        cursor.at += 1
+    }
+    if text.StartsWith(option, "-f") && option != "-f" &&
+        !text.StartsWith(option, "--") {
+        argument = texts.Slice(option, 2, text.ByteLen(option))
+        hasArgument = true
+        option = "-f"
+    }
+    if text.StartsWith(option, "--file=") {
+        argument = texts.Slice(option, 7, text.ByteLen(option))
+        hasArgument = true
+        option = "--file"
+    }
+    if grepFlag(tool, &request, option, argument) return
+    request.arguments.Append(text.Copy(option))
+    if hasArgument {
+        request.arguments.Append(text.Copy(argument))
+    }
+}
+
+// Handles an option that stops, or that is not passed on to grep; true
+// when the option is used up.
+fn grepFlag(
+    tool packedTool,
+    &request grepRequest,
+    option String,
+    argument String
+) bool {
+    if unsupportedGrepOption(option) {
+        errorLine(tool.shown + ": " + option + ": option not supported")
+        request.stop = 2
+        return true
+    }
+    if isPrefixOf(option, "--help", 3) {
+        out(grepHelp(tool))
+        request.stop = 0
+        return true
+    }
+    if option == "-V" || isPrefixOf(option, "--version", 3) {
+        out(grepVersion(tool))
+        request.stop = 0
+        return true
+    }
+    if (option == "-f" || option == "--file") && !isRegularFile(argument) {
+        if !keepPatterns(&request, argument) {
+            request.stop = 2
+        }
+        return true
+    }
+    grepMark(&request, option)
+}
+
+// Notes what an option means for the wrapper; true for -H, which the
+// wrapper adds itself.
+fn grepMark(&request grepRequest, option String) bool {
+    if text.StartsWith(option, "-e") || text.StartsWith(option, "--reg") ||
+        option == "-f" || option == "--file" {
+        request.havePattern = true
+    }
+    if option == "-H" || isPrefixOf(option, "--with-filename", 4) {
+        request.withFilename = true
+        return true
+    }
+    if option == "-l" || text.StartsWith(option, "--files-with-") {
+        request.listMatches = true
+    }
+    if option == "-L" || text.StartsWith(option, "--files-witho") {
+        request.listMisses = true
+    }
+    if option == "-h" || text.StartsWith(option, "--no-f") {
+        request.noFilename = true
+    }
+    false
 }
 
 fn grepProgram(tool packedTool) texts.List {
@@ -553,24 +598,31 @@ fn compressedGrep(tool packedTool, given texts.List) i32 {
     if operands.Len() == 0 {
         operands.Append("-")
     }
-    var withFilename = request.withFilename
-    if operands.Len() > 1 && !request.noFilename {
-        withFilename = true
-    }
+    const result = grepAll(tool, request, arguments, operands)
+    removeScratch(request.patternFile)
+    result
+}
+
+// Greps each file in turn and merges the exit statuses as grep does.
+fn grepAll(
+    tool packedTool,
+    request grepRequest,
+    arguments texts.List,
+    operands texts.List
+) i32 {
     var program = grepProgram(tool)
-    if withFilename {
+    if request.withFilename || (operands.Len() > 1 && !request.noFilename) {
         program.Append("-H")
     }
     var result i32 = 1
     var index = 0
     while index < operands.Len() {
-        const file = operands.At(index)
+        const code = grepFile(tool, request, program, arguments,
+            operands.At(index))
         index += 1
-        const code = grepFile(tool, request, program, arguments, file)
         result = mergeStatus(result, code)
         if result >= 126 break
     }
-    removeScratch(request.patternFile)
     result
 }
 

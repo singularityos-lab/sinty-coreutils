@@ -1,7 +1,6 @@
 package coreutils
 
 import linux
-import std.bytes
 import std.fs
 import std.io
 import std.text

@@ -66,70 +66,120 @@ fn compressedDiff(tool packedTool, given texts.List) i32 {
         program = "cmp"
         compare = programFrom("CMP", "cmp")
     }
-    var options = texts.NewList()
-    var first = ""
-    var second = ""
-    var filesOnly = false
-    var index = 0
-    while index < given.Len() {
-        const argument = given.At(index)
-        index += 1
-        if !filesOnly && text.StartsWith(argument, "--h") {
-            out(diffHelp(tool, program))
-            return 0
-        }
-        if !filesOnly && text.StartsWith(argument, "--v") {
-            out(diffVersion(tool, program))
-            return 0
-        }
-        if !filesOnly && argument == "--" {
-            filesOnly = true
-            continue
-        }
-        if !filesOnly && diffTakesArgument(argument) {
-            if index >= given.Len() {
-                errorLine(tool.shown + ": option requires an argument -- '" +
-                    argument + "'")
-                return 2
-            }
-            options.Append(text.Copy(argument))
-            options.Append(text.Copy(given.At(index)))
-            index += 1
-            continue
-        }
-        if !filesOnly && text.StartsWith(argument, "-") && argument != "-" {
-            options.Append(text.Copy(argument))
-            continue
-        }
-        if argument == "" {
-            errorLine(tool.shown + ": empty file name")
-            return 2
-        }
-        if first == "" {
-            first = text.Copy(argument)
-            continue
-        }
-        if second == "" {
-            second = text.Copy(argument)
-            continue
-        }
-        errorLine(tool.shown + ": extra operand '" + argument + "'")
-        return 2
+    var args = diffArgs {
+        options = texts.NewList()
+        first = ""
+        second = ""
+        filesOnly = false
+        stop = -1
     }
+    var index = 0
+    while index < given.Len() && args.stop < 0 {
+        index = diffWord(tool, program, &args, given, index)
+    }
+    if args.stop >= 0 return args.stop
+    if diffOperandError(tool, args.first, args.second) return 2
+    args.options.Append("--")
+    joinedCompare(tool, joined(compare, args.options), args.first, args.second)
+}
+
+// The options and files a compressed diff or cmp was given.
+struct diffArgs {
+    options texts.List
+    first String
+    second String
+    filesOnly bool
+    stop i32
+}
+
+// Reads one argument and returns where the next one starts.
+fn diffWord(
+    tool packedTool,
+    program String,
+    &args diffArgs,
+    given texts.List,
+    index i32
+) i32 {
+    if !args.filesOnly {
+        const next = diffOptionWord(tool, program, &args, given, index)
+        if next >= 0 return next
+    }
+    diffOperand(tool, &args, given.At(index))
+    index + 1
+}
+
+// Reads an option, or returns -1 when the argument is a file.
+fn diffOptionWord(
+    tool packedTool,
+    program String,
+    &args diffArgs,
+    given texts.List,
+    index i32
+) i32 {
+    const argument = given.At(index)
+    if text.StartsWith(argument, "--h") {
+        out(diffHelp(tool, program))
+        args.stop = 0
+        return index + 1
+    }
+    if text.StartsWith(argument, "--v") {
+        out(diffVersion(tool, program))
+        args.stop = 0
+        return index + 1
+    }
+    if argument == "--" {
+        args.filesOnly = true
+        return index + 1
+    }
+    if diffTakesArgument(argument) {
+        if index + 1 >= given.Len() {
+            errorLine(tool.shown + ": option requires an argument -- '" +
+                argument + "'")
+            args.stop = 2
+            return index + 1
+        }
+        args.options.Append(text.Copy(argument))
+        args.options.Append(text.Copy(given.At(index + 1)))
+        return index + 2
+    }
+    if !text.StartsWith(argument, "-") || argument == "-" return -1
+    args.options.Append(text.Copy(argument))
+    index + 1
+}
+
+fn diffOperand(tool packedTool, &args diffArgs, argument String) void {
+    if argument == "" {
+        errorLine(tool.shown + ": empty file name")
+        args.stop = 2
+        return
+    }
+    if args.first == "" {
+        args.first = text.Copy(argument)
+        return
+    }
+    if args.second == "" {
+        args.second = text.Copy(argument)
+        return
+    }
+    errorLine(tool.shown + ": extra operand '" + argument + "'")
+    args.stop = 2
+}
+
+// Reports a missing or unreadable file; true when there was one.
+fn diffOperandError(tool packedTool, first String, second String) bool {
     if first == "" {
         errorLine(tool.shown + ": missing operand")
-        return 2
+        return true
     }
     if first != "-" && !readable(first) {
         errorLine(tool.shown + ": " + first + ": No such file or directory")
-        return 2
+        return true
     }
     if second != "" && second != "-" && !readable(second) {
         errorLine(tool.shown + ": " + second + ": No such file or directory")
-        return 2
+        return true
     }
-    options.Append("--")
-    joinedCompare(tool, joined(compare, options), first, second)
+    false
 }
 
 fn compareStatus(status process.PipeStatus) i32 {

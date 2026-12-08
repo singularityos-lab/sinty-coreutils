@@ -1,0 +1,73 @@
+package coreutils
+
+import texts
+
+test "glob patterns match like the shell" {
+    expect(globMatch("*.gz", "a.gz") && !globMatch("*.gz", "a.gzip"))
+    expect(globMatch("a?c", "abc") && !globMatch("a?c", "ac"))
+    expect(globMatch("[a-c]x", "bx") && !globMatch("[!a-c]x", "bx"))
+    expect(globMatch("\\*", "*") && !globMatch("\\*", "a"))
+    expect(globMatch("**", "") && globMatch("a*b*c", "aXbYc"))
+}
+
+test "wcurl names a download after the last part of its path" {
+    expect(urlFilename("https://example.org/dir/file%20x.tar.gz?x=1", true) ==
+        "file x.tar.gz")
+    expect(urlFilename("https://example.org/dir/file%20x", false) ==
+        "file%20x")
+    expect(urlFilename("https://example.org", true) == "")
+    expect(urlFilename("https://example.org/", true) == "")
+}
+
+test "wcurl picks the parallel options of the curl it runs" {
+    expect(parallelOption(8, 16) == "--parallel --parallel-max-host 5")
+    expect(parallelOption(8, 5) == "--parallel")
+    expect(parallelOption(7, 66) == "--parallel")
+    expect(parallelOption(7, 65) == "")
+}
+
+test "wg-quick accepts only kernel interface names" {
+    expect(isInterfaceName("wg0") && isInterfaceName("a_b=c+d.e-f"))
+    expect(!isInterfaceName("") && !isInterfaceName("sixteen-chars-xx"))
+    expect(!isInterfaceName("wg 0") && !isInterfaceName("wg/0"))
+}
+
+test "wg-quick splits a configuration line at the first equals sign" {
+    const pair = keyAndValue("  PostUp = echo a=b # note")
+    expect(pair.At(0) == "PostUp" && pair.At(1) == "echo a=b")
+    const bare = keyAndValue("[Interface]")
+    expect(bare.At(0) == "[Interface]" && bare.At(1) == "[Interface]")
+}
+
+test "usb-devices names interface classes" {
+    expect(classDecode("03") == "HID  " && classDecode("ff") == "vend.")
+    expect(classDecode("e0") == "wlcon" && classDecode("04") == "")
+}
+
+test "ssh-copy-id quotes for a remote shell" {
+    expect(singleQuoted("host") == "'host'")
+    expect(singleQuoted("it's") == "'it'\\''s'")
+    expect(squeezedBlanks("a \t\n b  c") == "a b c")
+}
+
+test "mangohud adds its preload library once" {
+    const library = "/usr/$LIB/mangohud/libMangoHud_shim.so"
+    expect(withMangoHud("") == library)
+    expect(withMangoHud("/x.so") == "/x.so:" + library)
+    expect(withMangoHud("/x.so:" + library) == "/x.so:" + library)
+}
+
+test "resolvconf reads shell assignments" {
+    expect(assignedValue("name_servers='1.1.1.1 8.8.8.8' x", 13) ==
+        "1.1.1.1 8.8.8.8")
+    expect(assignedValue("a=\"q\\\"d\"rest", 2) == "q\"drest")
+    expect(assignedValue("a=b\\ c d", 2) == "b c")
+}
+
+test "resolvconf applies replace rules in order" {
+    var rules = texts.NewList()
+    rules.Append("search/old.lan/new.lan")
+    rules.Append("search/new.lan/final.lan")
+    expect(replacedValue(rules, "search", "old.lan") == "final.lan")
+    expect(replacedValue(rules, "domain", "old.lan") == "old.lan")
+}
