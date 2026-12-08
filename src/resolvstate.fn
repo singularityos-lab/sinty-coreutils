@@ -1,0 +1,351 @@
+package coreutils
+
+import linux
+import std.bytes
+import std.fs
+import std.io
+import std.text
+import sysfiles
+import texts
+
+fn writeMarker(path String) bool {
+    writeText(path, " \n", false)
+}
+
+fn removePath(path String) void {
+    discard fs.RemoveFile(path)
+}
+
+// Takes the lock directory, waiting for another resolvconf as the
+// original does; false when it timed out.
+fn takeLock(resolver Resolver) bool {
+    const lock = lockDir(resolver)
+    var remaining = 10
+    var noPids = 5
+    while true {
+        if madeDirectory(lock) {
+            discard writeText(lock + "/pid", decimalText(u64.From(linux.Process())) + "\n", false)
+            return true
+        }
+        const pid = Chomped(contentOrEmpty(lock + "/pid"))
+        if !allDigits(pid) || pid == "0" {
+            noPids -= 1
+            if noPids <= 0 {
+                errorLine("not seen a pid, clearing lock directory")
+                removeTree(lock)
+                continue
+            }
+            remaining -= 1
+            linux.Pause(1000)
+            continue
+        }
+        if !isDirectoryPath("/proc/" + pid) {
+            errorLine("clearing stale lock pid " + pid)
+            removeTree(lock)
+            continue
+        }
+        remaining -= 1
+        if remaining <= 0 {
+            errorLine("timed out waiting for lock from pid " + pid)
+            return false
+        }
+        linux.Pause(1000)
+    }
+    false
+}
+
+fn contentOrEmpty(path String) String {
+    const content = fs.ReadTextSync(path, 1048576) else {
+        return ""
+    }
+    content
+}
+
+fn madeDirectory(path String) bool {
+    linux.MakeDirectory(path, 493) else {
+        return false
+    }
+    true
+}
+
+fn removeTree(path String) void {
+    discard fs.RemoveTree(path, 1048576, 128)
+}
+
+fn releaseLock(resolver Resolver) void {
+    removeTree(lockDir(resolver))
+}
+
+fn ensureDirectory(path String) bool {
+    if isDirectoryPath(path) return true
+    if pathExists(path) {
+        removePath(path)
+    }
+    sysfiles.MakeDirectories(path)
+}
+
+// -a, -d, -C, -c and -u: changes the state, then runs the subscribers when
+// anything changed.
+fn changeState(resolver Resolver, verb String, name String, arguments String) i32 {
+    if !isDirectoryPath(resolver.VarDir) && !sysfiles.MakeDirectories(resolver.VarDir) {
+        return errorExit("Failed to create needed directory " + resolver.VarDir)
+    }
+    if !isDirectoryPath(interfaceDir(resolver)) {
+        if !sysfiles.MakeDirectories(interfaceDir(resolver)) {
+            return errorExit("Failed to create needed directory " + interfaceDir(resolver))
+        }
+        if verb == "d" {
+            if resolver.Force return 0
+            const names = texts.Fields(arguments)
+            var index = 0
+            while index < names.Len() {
+                errorLine("No resolv.conf for interface " + names.At(index))
+                index += 1
+            }
+            return 1
+        }
+    }
+    if !linux.Writable(resolver.VarDir) return errorExit("Cannot write to " + lockDir(resolver))
+    var resolv = ""
+    if verb == "a" {
+        const typed = io.ReadStdinBytes(16777216) else {
+            return errorExit("No file given via stdin")
+        }
+        resolv = Chomped(texts.Lossy(typed))
+    }
+    if !takeLock(resolver) return 1
+    const changed = applyChange(resolver, verb, name, arguments, resolv)
+    if changed < 0 {
+        releaseLock(resolver)
+        return 0
+    }
+    if changed > 0 {
+        releaseLock(resolver)
+        return changed - 1
+    }
+    const code = runSubscribers(resolver, verb, name)
+    releaseLock(resolver)
+    code
+}
+
+// Applies one change: 0 when subscribers must run, -1 when nothing
+// changed, and the exit code plus one when it stops here.
+fn applyChange(
+    resolver Resolver,
+    verb String,
+    name String,
+    arguments String,
+    resolv String
+) i32 {
+    if verb == "a" return addInterface(resolver, name, resolv)
+    if verb == "d" return deleteInterfaces(resolver, arguments)
+    if verb == "C" return deprecateInterfaces(resolver, arguments)
+    if verb == "c" return restoreInterfaces(resolver, arguments)
+    0
+}
+
+fn addInterface(resolver Resolver, name String, resolv String) i32 {
+    const file = interfaceDir(resolver) + "/" + name
+    var changed = false
+    var changedFile = true
+    if existsIn(interfaceDir(resolver), name) {
+        const current = fs.ReadTextSync(file, 16777216) else {
+            return 2
+        }
+        changedFile = Chomped(current) != resolv
+    }
+    changed = changedFile
+    if !isDirectoryPath(metricDir(resolver)) {
+        discard madeDirectory(metricDir(resolver))
+    }
+    const oldMetrics = metricEntries(resolver, name)
+    var newMetric = ""
+    if resolver.Metric != "" {
+        var padded = text.Copy(resolver.Metric)
+        while text.ByteLen(padded) <= 6 {
+            padded = "0" + padded
+        }
+        newMetric = padded + " " + name
+    }
+    var index = 0
+    while index < oldMetrics.Len() {
+        removePath(metricDir(resolver) + "/" + oldMetrics.At(index))
+        index += 1
+    }
+    if oldMetrics.Len() > 0 && texts.Join(oldMetrics, " ") != newMetric {
+        changed = true
+    }
+    if newMetric != "" {
+        discard writeMarker(metricDir(resolver) + "/" + newMetric)
+    }
+    if markPrivate(resolver, name) {
+        changed = true
+    }
+    if markExclusive(resolver, name) {
+        changed = true
+    }
+    if changedFile {
+        if !writeText(file, resolv + "\n", false) return 2
+        return 0
+    }
+    if !changed return -1
+    0
+}
+
+fn markPrivate(resolver Resolver, name String) bool {
+    const directory = privateDir(resolver)
+    if truthy(resolver.Private) {
+        if !ensureDirectory(directory) return false
+        const fresh = !existsIn(directory, name)
+        discard writeMarker(directory + "/" + name)
+        return fresh
+    }
+    if !existsIn(directory, name) return false
+    removePath(directory + "/" + name)
+    true
+}
+
+fn markExclusive(resolver Resolver, name String) bool {
+    const directory = exclusiveDir(resolver)
+    const entries = entriesOf(directory)
+    var old = ""
+    var first = ""
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if !isFileIn(directory, entry) continue
+        if first == "" {
+            first = text.Copy(entry)
+        }
+        if old == "" && afterBlank(entry) == name {
+            old = text.Copy(entry)
+        }
+    }
+    if !truthy(resolver.Exclusive) {
+        if old == "" return false
+        removePath(directory + "/" + old)
+        return true
+    }
+    if !ensureDirectory(directory) return false
+    if first != "" && afterBlank(first) == name return false
+    var position u64 = 10000000
+    if first != "" {
+        position = decimalOf(texts.Split(first, 32).At(0))
+    }
+    if position == 0 {
+        errorLine("exclusive underflow")
+    }
+    if position > 0 {
+        position -= 1
+    }
+    discard writeMarker(directory + "/" + decimalText(position) + " " + name)
+    true
+}
+
+fn decimalOf(value String) u64 {
+    const parsed = texts.ParseUnsigned(value, 10, 64) else {
+        return 0
+    }
+    parsed
+}
+
+fn deleteInterfaces(resolver Resolver, arguments String) i32 {
+    var changed = false
+    const names = texts.Fields(arguments)
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if existsIn(interfaceDir(resolver), name) {
+            changed = true
+        }
+        if !existsIn(interfaceDir(resolver), name) && !resolver.Force {
+            errorLine("No resolv.conf for interface " + name)
+        }
+        removePath(interfaceDir(resolver) + "/" + name)
+        const metrics = metricEntries(resolver, name)
+        var at = 0
+        while at < metrics.Len() {
+            removePath(metricDir(resolver) + "/" + metrics.At(at))
+            at += 1
+        }
+        removePath(privateDir(resolver) + "/" + name)
+        const exclusive = entriesOf(exclusiveDir(resolver))
+        at = 0
+        while at < exclusive.Len() {
+            if text.EndsWith(exclusive.At(at), " " + name) {
+                removePath(exclusiveDir(resolver) + "/" + exclusive.At(at))
+            }
+            at += 1
+        }
+    }
+    if changed return 0
+    if resolver.Force return 1
+    2
+}
+
+fn deprecateInterfaces(resolver Resolver, arguments String) i32 {
+    const directory = deprecatedDir(resolver)
+    if !isDirectoryPath(directory) {
+        discard madeDirectory(directory)
+    }
+    var changed = false
+    const names = texts.Fields(arguments)
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if existsIn(directory, name) continue
+        changed = true
+        if !writeMarker(directory + "/" + name) return 2
+    }
+    if changed return 0
+    -1
+}
+
+fn restoreInterfaces(resolver Resolver, arguments String) i32 {
+    const directory = deprecatedDir(resolver)
+    if !isDirectoryPath(directory) return 0
+    var changed = false
+    const names = texts.Fields(arguments)
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if !existsIn(directory, name) continue
+        changed = true
+        removePath(directory + "/" + name)
+    }
+    if changed return 0
+    -1
+}
+
+// Runs the subscribers in the resolvconf library directory: libc is built
+// in; the others serve daemons that read their own configuration.
+fn runSubscribers(resolver Resolver, verb String, name String) i32 {
+    if !truthy(settingOr(resolver.Settings, "resolvconf", "YES")) return 0
+    if systemctlPath() == "" {
+        errorLine("could not detect a useable init system")
+    }
+    const vars = makeVars(resolver, "", false)
+    var code i32 = 0
+    if truthy(settingOr(resolver.Settings, "libc", "YES")) {
+        code += libcSubscriber(resolver, vars)
+    }
+    var others = list("dnsmasq_conf")
+    others.Append("named_options")
+    others.Append("pdnsd_conf")
+    others.Append("pdns_zones")
+    others.Append("unbound_conf")
+    var index = 0
+    while index < others.Len() {
+        const key = others.At(index)
+        index += 1
+        if setting(resolver.Settings, key, "") != "" {
+            errorLine(resolver.Shown + ": " + key + " is set, but that subscriber is not available")
+            code += 1
+        }
+    }
+    code
+}

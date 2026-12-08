@@ -1,0 +1,165 @@
+package coreutils
+
+import std.fs
+import std.text
+import texts
+
+// The NAME=value assignments of a configuration written as shell
+// variables, the form resolvconf.conf takes.
+struct Settings {
+    Keys texts.List
+    Values texts.List
+}
+
+fn emptySettings() Settings {
+    Settings { Keys = texts.NewList() Values = texts.NewList() }
+}
+
+fn isNameByte(byte u64, first bool) bool {
+    if byte == 95 || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) return true
+    !first && byte >= 48 && byte <= 57
+}
+
+// The value of an assignment from where it starts: quoted text keeps its
+// blanks, a bare word ends at the first blank.
+fn assignedValue(line String, start u64) String {
+    const size = text.ByteLen(line)
+    var builder = text.NewBuilder()
+    var at = start
+    while at < size {
+        const byte = texts.ByteAt(line, at)
+        if byte == 32 || byte == 9 break
+        if byte == 39 {
+            at += 1
+            while at < size && texts.ByteAt(line, at) != 39 {
+                discard builder.Write(texts.Slice(line, at, at + 1))
+                at += 1
+            }
+            at += 1
+            continue
+        }
+        if byte == 34 {
+            at += 1
+            while at < size && texts.ByteAt(line, at) != 34 {
+                if texts.ByteAt(line, at) == 92 && at + 1 < size {
+                    at += 1
+                }
+                discard builder.Write(texts.Slice(line, at, at + 1))
+                at += 1
+            }
+            at += 1
+            continue
+        }
+        if byte == 92 && at + 1 < size {
+            at += 1
+        }
+        discard builder.Write(texts.Slice(line, at, at + 1))
+        at += 1
+    }
+    const value = builder.Finish() else {
+        return ""
+    }
+    value
+}
+
+fn readSettings(path String) Settings {
+    var settings = emptySettings()
+    const content = fs.ReadTextSync(path, 1048576) else {
+        return settings
+    }
+    const lines = texts.Lines(content)
+    var index = 0
+    while index < lines.Len() {
+        const line = texts.Trim(lines.At(index))
+        index += 1
+        if line == "" || text.StartsWith(line, "#") continue
+        var at u64 = 0
+        while at < text.ByteLen(line) && isNameByte(texts.ByteAt(line, at), at == 0) {
+            at += 1
+        }
+        if at == 0 || at >= text.ByteLen(line) || texts.ByteAt(line, at) != 61 continue
+        settings.Keys.Append(texts.Slice(line, 0, at))
+        settings.Values.Append(assignedValue(line, at + 1))
+    }
+    settings
+}
+
+// The last value given to a name, or the fallback when it is not set.
+fn setting(settings Settings, name String, fallback String) String {
+    var found = text.Copy(fallback)
+    var index = 0
+    while index < settings.Keys.Len() {
+        if settings.Keys.At(index) == name {
+            found = text.Copy(settings.Values.At(index))
+        }
+        index += 1
+    }
+    found
+}
+
+fn hasSetting(settings Settings, name String) bool {
+    settings.Keys.Contains(name)
+}
+
+// ${name:=fallback}: the value, or the fallback when unset or empty.
+fn settingOr(settings Settings, name String, fallback String) String {
+    const value = setting(settings, name, "")
+    if value == "" return text.Copy(fallback)
+    value
+}
+
+fn setSetting(&settings Settings, name String, value String) void {
+    settings.Keys.Append(text.Copy(name))
+    settings.Values.Append(text.Copy(value))
+}
+
+// Whether a value says yes the way resolvconf reads it.
+fn truthy(value String) bool {
+    const lowered = texts.Lower(value)
+    lowered == "yes" || lowered == "true" || lowered == "on" || lowered == "1"
+}
+
+// Adds each word not seen yet, keeping the first position, as uniqify does.
+fn uniqueWords(words texts.List) texts.List {
+    var result = texts.NewList()
+    var index = 0
+    while index < words.Len() {
+        const word = words.At(index)
+        index += 1
+        if word == "" || result.Contains(word) continue
+        result.Append(text.Copy(word))
+    }
+    result
+}
+
+// The words that no pattern of a list matches, and how many were dropped.
+fn withoutMatches(patterns String, words texts.List) texts.List {
+    const all = texts.Fields(patterns)
+    var kept = texts.NewList()
+    var index = 0
+    while index < words.Len() {
+        const word = words.At(index)
+        index += 1
+        if matchesAny(all, word) continue
+        kept.Append(text.Copy(word))
+    }
+    kept
+}
+
+fn matchesAny(patterns texts.List, word String) bool {
+    var at = 0
+    while at < patterns.Len() {
+        if globMatch(patterns.At(at), word) return true
+        at += 1
+    }
+    false
+}
+
+fn appendWords(&target texts.List, value String) void {
+    const words = texts.Fields(value)
+    var index = 0
+    while index < words.Len() {
+        target.Append(text.Copy(words.At(index)))
+        index += 1
+    }
+}

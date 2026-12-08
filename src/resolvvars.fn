@@ -1,0 +1,291 @@
+package coreutils
+
+import std.text
+import texts
+
+// What resolvconf -v prints: the domain, search list and name servers
+// merged from every interface.
+struct ResolvVars {
+    Domain texts.List
+    Domains texts.List
+    Search texts.List
+    Nameservers texts.List
+    Local texts.List
+}
+
+fn emptyVars() ResolvVars {
+    ResolvVars {
+        Domain = texts.NewList()
+        Domains = texts.NewList()
+        Search = texts.NewList()
+        Nameservers = texts.NewList()
+        Local = texts.NewList()
+    }
+}
+
+// The words after a keyword, each without a final dot, up to a comment.
+fn resolvStrip(line String) String {
+    const parts = texts.Split(line, 32)
+    if parts.Len() < 2 return ""
+    const rest = texts.Slice(line, text.ByteLen(parts.At(0)) + 1, text.ByteLen(line))
+    const words = texts.Fields(rest)
+    var kept = texts.NewList()
+    var index = 0
+    while index < words.Len() {
+        const word = words.At(index)
+        index += 1
+        if text.StartsWith(word, "#") break
+        if text.EndsWith(word, ".") {
+            kept.Append(texts.Slice(word, 0, text.ByteLen(word) - 1))
+            continue
+        }
+        kept.Append(text.Copy(word))
+    }
+    texts.Join(kept, " ")
+}
+
+fn privateInterface(resolver Resolver, name String) bool {
+    const public = texts.Fields(setting(resolver.Settings, "public_interfaces", ""))
+    var index = 0
+    while index < public.Len() {
+        const p = public.At(index)
+        index += 1
+        if name == p || text.StartsWith(name, p + ":") return false
+    }
+    if existsIn(privateDir(resolver), name) return true
+    const private = texts.Fields(setting(resolver.Settings, "private_interfaces", ""))
+    index = 0
+    while index < private.Len() {
+        const p = private.At(index)
+        index += 1
+        if name == p || text.StartsWith(name, p + ":") return true
+    }
+    false
+}
+
+// Reads resolv.conf blocks the way parse_resolv does, adding to vars.
+fn parseResolv(resolver Resolver, &vars ResolvVars, content String) void {
+    const localPatterns = texts.Fields(resolver.LocalNameservers)
+    var domainSeen = false
+    var fresh = true
+    var servers = texts.NewList()
+    var private = false
+    var search = ""
+    const lines = texts.Lines(content)
+    var index = 0
+    while index < lines.Len() {
+        const line = texts.Trim(lines.At(index))
+        index += 1
+        const stripped = resolvStrip(line)
+        if text.StartsWith(line, "# resolv.conf from ") {
+            if fresh {
+                fresh = false
+                private = privateInterface(resolver, texts.Slice(line, 19, text.ByteLen(line)))
+            }
+            continue
+        }
+        if text.StartsWith(line, "nameserver ") {
+            if matchesAny(localPatterns, stripped) {
+                appendWords(&vars.Local, stripped)
+                continue
+            }
+            appendWords(&servers, stripped)
+            continue
+        }
+        if text.StartsWith(line, "domain ") {
+            search = text.Copy(stripped)
+            if !domainSeen {
+                domainSeen = true
+                vars.Domain = texts.Fields(stripped)
+            }
+            continue
+        }
+        if text.StartsWith(line, "search ") {
+            search = text.Copy(stripped)
+            continue
+        }
+        if line != "" continue
+        if servers.Len() > 0 && search != "" {
+            const joinedServers = texts.Join(servers, ",")
+            const domains = texts.Fields(search)
+            var at = 0
+            while at < domains.Len() {
+                vars.Domains.Append(domains.At(at) + ":" + joinedServers)
+                at += 1
+            }
+        }
+        appendWords(&vars.Search, search)
+        if !private {
+            vars.Nameservers = joined(vars.Nameservers, servers)
+        }
+        servers = texts.NewList()
+        search = ""
+        fresh = true
+    }
+}
+
+// One replace rule, keyword/find/replace.
+fn ruleParts(rule String) texts.List {
+    const parts = texts.Split(rule, 47)
+    var made = texts.NewList()
+    var index = 0
+    while index < 3 {
+        if index < parts.Len() {
+            made.Append(text.Copy(parts.At(index)))
+        }
+        if index >= parts.Len() {
+            made.Append("")
+        }
+        index += 1
+    }
+    made
+}
+
+// Rewrites "keyword value" lines with the replace and replace_sub rules,
+// and normalises every line to one blank after the keyword.
+fn replaceLines(resolver Resolver, content String) String {
+    const whole = texts.Fields(setting(resolver.Settings, "replace", ""))
+    const parts = texts.Fields(setting(resolver.Settings, "replace_sub", ""))
+    var builder = text.NewBuilder()
+    const lines = texts.Lines(content)
+    var index = 0
+    while index < lines.Len() {
+        const line = texts.Trim(lines.At(index))
+        index += 1
+        const words = texts.Fields(line)
+        var keyword = ""
+        var value = ""
+        if words.Len() > 0 {
+            keyword = text.Copy(words.At(0))
+            value = texts.Trim(texts.Slice(line, text.ByteLen(keyword), text.ByteLen(line)))
+        }
+        var at = 0
+        while at < whole.Len() {
+            const rule = ruleParts(whole.At(at))
+            at += 1
+            if globMatch(rule.At(0), keyword) && globMatch(rule.At(1), value) {
+                value = text.Copy(rule.At(2))
+            }
+        }
+        const subs = texts.Fields(value)
+        var rebuilt = texts.NewList()
+        at = 0
+        while at < subs.Len() {
+            var sub = text.Copy(subs.At(at))
+            at += 1
+            var r = 0
+            while r < parts.Len() {
+                const rule = ruleParts(parts.At(r))
+                r += 1
+                if globMatch(rule.At(0), keyword) && globMatch(rule.At(1), sub) {
+                    sub = text.Copy(rule.At(2))
+                }
+            }
+            rebuilt.Append($sub)
+        }
+        discard builder.Write(keyword + " " + texts.Join(rebuilt, " ") + "\n")
+    }
+    const made = builder.Finish() else {
+        return ""
+    }
+    made
+}
+
+fn configuredBlock(servers String, search String) String {
+    var block = "# Generated by resolvconf\n"
+    if search != "" {
+        block = block + "search " + search + "\n"
+    }
+    const all = texts.Fields(servers)
+    var index = 0
+    while index < all.Len() {
+        block = block + "nameserver " + all.At(index) + "\n"
+        index += 1
+    }
+    block + "\n"
+}
+
+fn mergedDomains(resolver Resolver, vars ResolvVars) texts.List {
+    const domainBlacklist = setting(resolver.Settings, "domain_blacklist", "")
+    const serverBlacklist = texts.Fields(resolver.NameServerBlacklist)
+    var merged = texts.NewList()
+    var seen = texts.NewList()
+    var index = 0
+    while index < vars.Domains.Len() {
+        const entry = vars.Domains.At(index)
+        index += 1
+        const name = texts.Split(entry, 58).At(0)
+        if withoutMatches(domainBlacklist, list(name)).Len() == 0 continue
+        if seen.Contains(name) continue
+        seen.Append(text.Copy(name))
+        var servers = texts.NewList()
+        var at = 0
+        while at < vars.Domains.Len() {
+            const other = vars.Domains.At(at)
+            at += 1
+            const pieces = texts.Split(other, 58)
+            if pieces.At(0) != name continue
+            const listed = texts.Split(afterColon(other), 44)
+            var s = 0
+            while s < listed.Len() {
+                const server = listed.At(s)
+                s += 1
+                if server == "" || servers.Contains(server) || matchesAny(serverBlacklist, server) {
+                    continue
+                }
+                servers.Append(text.Copy(server))
+            }
+        }
+        if servers.Len() > 0 {
+            merged.Append(name + ":" + texts.Join(servers, ","))
+        }
+    }
+    merged
+}
+
+fn afterColon(entry String) String {
+    const first = texts.Split(entry, 58).At(0)
+    if text.ByteLen(first) >= text.ByteLen(entry) return ""
+    texts.Slice(entry, text.ByteLen(first) + 1, text.ByteLen(entry))
+}
+
+// make_vars: the merged variables, from configuration only when
+// configurationOnly is set, as -V asks.
+fn makeVars(resolver Resolver, patterns String, configurationOnly bool) ResolvVars {
+    var vars = emptyVars()
+    const prepend = setting(resolver.Settings, "name_servers", "")
+    const prependSearch = setting(resolver.Settings, "search_domains", "")
+    if prepend + prependSearch != "" {
+        parseResolv(resolver, &vars, configuredBlock(prepend, prependSearch))
+    }
+    if !configurationOnly {
+        var probe = copyResolver(resolver)
+        probe.Exclusive = "1"
+        if listResolv(probe, true, patterns).Code != 0 {
+            probe.Exclusive = "0"
+        }
+        const listed = listResolv(probe, false, patterns)
+        parseResolv(resolver, &vars, replaceLines(resolver, listed.Output))
+    }
+    const append = setting(resolver.Settings, "name_servers_append", "")
+    const appendSearch = setting(resolver.Settings, "search_domains_append", "")
+    if append + appendSearch != "" {
+        parseResolv(resolver, &vars, configuredBlock(append, appendSearch))
+    }
+    const domainBlacklist = setting(resolver.Settings, "domain_blacklist", "")
+    ResolvVars {
+        Domain = withoutMatches(domainBlacklist, vars.Domain)
+        Domains = mergedDomains(resolver, vars)
+        Search = withoutMatches(domainBlacklist, uniqueWords(vars.Search))
+        Nameservers = withoutMatches(resolver.NameServerBlacklist, uniqueWords(vars.Nameservers))
+        Local = withoutMatches(resolver.NameServerBlacklist, uniqueWords(vars.Local))
+    }
+}
+
+fn printVars(vars ResolvVars) void {
+    out("DOMAIN='" + texts.Join(vars.Domain, " ") + "'")
+    out("SEARCH='" + texts.Join(vars.Search, " ") + "'")
+    out("NAMESERVERS='" + texts.Join(vars.Nameservers, " ") + "'")
+    out("LOCALNAMESERVERS='" + texts.Join(vars.Local, " ") + "'")
+    out("DOMAINS='" + texts.Join(vars.Domains, " ") + "'")
+}

@@ -1,0 +1,367 @@
+package coreutils
+
+import std.fs
+import std.text
+import sysfiles
+import texts
+
+// Where resolvconf keeps its state and how it was asked to run.
+struct Resolver {
+    Shown String
+    Settings Settings
+    SysConfDir String
+    VarDir String
+    Force bool
+    Exclusive String
+    Metric String
+    Private String
+    AllInterfaces bool
+    LocalNameservers String
+    InterfaceOrder String
+    DynamicOrder String
+    NameServerBlacklist String
+}
+
+fn copySettings(settings Settings) Settings {
+    Settings { Keys = cloned(settings.Keys) Values = cloned(settings.Values) }
+}
+
+fn copyResolver(resolver Resolver) Resolver {
+    Resolver {
+        Shown = text.Copy(resolver.Shown)
+        Settings = copySettings(resolver.Settings)
+        SysConfDir = text.Copy(resolver.SysConfDir)
+        VarDir = text.Copy(resolver.VarDir)
+        Force = resolver.Force
+        Exclusive = text.Copy(resolver.Exclusive)
+        Metric = text.Copy(resolver.Metric)
+        Private = text.Copy(resolver.Private)
+        AllInterfaces = resolver.AllInterfaces
+        LocalNameservers = text.Copy(resolver.LocalNameservers)
+        InterfaceOrder = text.Copy(resolver.InterfaceOrder)
+        DynamicOrder = text.Copy(resolver.DynamicOrder)
+        NameServerBlacklist = text.Copy(resolver.NameServerBlacklist)
+    }
+}
+
+fn interfaceDir(resolver Resolver) String {
+    resolver.VarDir + "/interfaces"
+}
+
+fn metricDir(resolver Resolver) String {
+    resolver.VarDir + "/metrics"
+}
+
+fn privateDir(resolver Resolver) String {
+    resolver.VarDir + "/private"
+}
+
+fn exclusiveDir(resolver Resolver) String {
+    resolver.VarDir + "/exclusive"
+}
+
+fn deprecatedDir(resolver Resolver) String {
+    resolver.VarDir + "/deprecated"
+}
+
+fn lockDir(resolver Resolver) String {
+    resolver.VarDir + "/lock"
+}
+
+fn entriesOf(directory String) texts.List {
+    if !isDirectoryPath(directory) return texts.NewList()
+    sysfiles.Children(directory).Sorted()
+}
+
+fn isFileIn(directory String, name String) bool {
+    isRegularFile(directory + "/" + name)
+}
+
+fn existsIn(directory String, name String) bool {
+    const found = fs.Exists(directory + "/" + name) else {
+        return false
+    }
+    found
+}
+
+// The metric entries of an interface, named "METRIC IFACE".
+fn metricEntries(resolver Resolver, name String) texts.List {
+    const entries = entriesOf(metricDir(resolver))
+    var found = texts.NewList()
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if text.EndsWith(entry, " " + name) {
+            found.Append(text.Copy(entry))
+        }
+    }
+    found
+}
+
+fn hasMetric(resolver Resolver, name String) bool {
+    metricEntries(resolver, name).Len() == 1
+}
+
+// The part of an entry name after its first blank, as ${x#* } keeps it.
+fn afterBlank(entry String) String {
+    const parts = texts.Split(entry, 32)
+    if parts.Len() < 2 return text.Copy(entry)
+    texts.Slice(entry, text.ByteLen(parts.At(0)) + 1, text.ByteLen(entry))
+}
+
+fn isDeprecated(resolver Resolver, name String) bool {
+    const entries = entriesOf(deprecatedDir(resolver))
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if isFileIn(deprecatedDir(resolver), entry) && globMatch(entry, name) return true
+    }
+    false
+}
+
+// The words of a list expanded against the interface directory.
+fn expandedInterfaces(resolver Resolver, words String) texts.List {
+    const entries = entriesOf(interfaceDir(resolver))
+    const all = texts.Fields(words)
+    var found = texts.NewList()
+    var index = 0
+    while index < all.Len() {
+        const expanded = expandIn(entries, all.At(index))
+        index += 1
+        var at = 0
+        while at < expanded.Len() {
+            found.Append(text.Copy(expanded.At(at)))
+            at += 1
+        }
+    }
+    found
+}
+
+// The files of NAME:* and NAME.*, the sub-interfaces of an interface.
+fn subInterfaces(resolver Resolver, name String) texts.List {
+    const entries = entriesOf(interfaceDir(resolver))
+    var found = texts.NewList()
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if text.StartsWith(entry, name + ":") {
+            found.Append(text.Copy(entry))
+        }
+    }
+    index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if text.StartsWith(entry, name + ".") {
+            found.Append(text.Copy(entry))
+        }
+    }
+    found
+}
+
+// The exclusive interface, the newest one marked with -x.
+fn exclusiveInterface(resolver Resolver) String {
+    const entries = entriesOf(exclusiveDir(resolver))
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if isFileIn(exclusiveDir(resolver), entry) return afterBlank(entry)
+    }
+    ""
+}
+
+// Every interface in the order resolvconf weighs them.
+fn orderedInterfaces(resolver Resolver) texts.List {
+    const directory = interfaceDir(resolver)
+    var order = texts.NewList()
+    const fixed = expandedInterfaces(resolver, resolver.InterfaceOrder)
+    var index = 0
+    while index < fixed.Len() {
+        const name = fixed.At(index)
+        index += 1
+        if isFileIn(directory, name) {
+            order.Append(text.Copy(name))
+        }
+        const subs = subInterfaces(resolver, name)
+        var at = 0
+        while at < subs.Len() {
+            if isFileIn(directory, subs.At(at)) {
+                order.Append(text.Copy(subs.At(at)))
+            }
+            at += 1
+        }
+    }
+    const dynamic = expandedInterfaces(resolver, resolver.DynamicOrder)
+    index = 0
+    while index < dynamic.Len() {
+        const name = dynamic.At(index)
+        index += 1
+        if existsIn(directory, name) && !hasMetric(resolver, name) {
+            order.Append(text.Copy(name))
+        }
+        const subs = subInterfaces(resolver, name)
+        var at = 0
+        while at < subs.Len() {
+            const sub = subs.At(at)
+            at += 1
+            if isFileIn(directory, sub) && !hasMetric(resolver, sub) {
+                order.Append(text.Copy(sub))
+            }
+        }
+    }
+    const all = entriesOf(directory)
+    index = 0
+    while index < all.Len() {
+        const name = all.At(index)
+        index += 1
+        if isFileIn(directory, name) && !hasMetric(resolver, name) {
+            order.Append(text.Copy(name))
+        }
+    }
+    const metrics = entriesOf(metricDir(resolver))
+    index = 0
+    while index < metrics.Len() {
+        const entry = metrics.At(index)
+        index += 1
+        if isFileIn(metricDir(resolver), entry) {
+            order.Append(afterBlank(entry))
+        }
+    }
+    var active = texts.NewList()
+    var deprecated = texts.NewList()
+    index = 0
+    while index < order.Len() {
+        const name = order.At(index)
+        index += 1
+        if isDeprecated(resolver, name) {
+            deprecated.Append(text.Copy(name))
+            continue
+        }
+        active.Append(text.Copy(name))
+    }
+    joined(active, deprecated)
+}
+
+// The resolv.conf an interface supplied, under its header; the first line
+// and every line after an empty one lose their surrounding blanks, as
+// read does in the original.
+fn echoResolv(resolver Resolver, name String) Option<String> {
+    if name == "" || !isFileIn(interfaceDir(resolver), name) return .None
+    const content = fs.ReadTextSync(interfaceDir(resolver) + "/" + name, 16777216) else {
+        return .None
+    }
+    var builder = text.NewBuilder()
+    discard builder.Write("# resolv.conf from " + name + "\n")
+    const lines = texts.Lines(content)
+    var strip = true
+    var index = 0
+    while index < lines.Len() {
+        var line = text.Copy(lines.At(index))
+        index += 1
+        if strip {
+            line = texts.Trim(line)
+        }
+        if line == "" {
+            strip = true
+            continue
+        }
+        strip = false
+        discard builder.Write(line + "\n")
+    }
+    const made = builder.Finish() else {
+        return .None
+    }
+    .Some(made)
+}
+
+// What list_resolv prints and returns.
+struct Listing {
+    Code i32
+    Output String
+}
+
+fn interfaceAllowed(resolver Resolver, name String) bool {
+    if resolver.AllInterfaces return true
+    const allowed = texts.Fields(setting(resolver.Settings, "allow_interfaces", ""))
+    if allowed.Len() > 0 && !allowed.Contains(name) return false
+    const denied = texts.Fields(setting(resolver.Settings, "deny_interfaces", ""))
+    !denied.Contains(name)
+}
+
+// Whether the listing keeps only the exclusive interface: asked for with
+// -x, unless that interface is one of the inclusive ones.
+fn exclusiveActive(resolver Resolver) bool {
+    if !truthy(resolver.Exclusive) return false
+    const name = exclusiveInterface(resolver)
+    if name == "" return true
+    const inclusive = expandedInterfaces(resolver, setting(resolver.Settings, "inclusive_interfaces", ""))
+    var index = 0
+    while index < inclusive.Len() {
+        const candidate = inclusive.At(index)
+        index += 1
+        if isFileIn(interfaceDir(resolver), candidate) && candidate == name return false
+    }
+    true
+}
+
+// The interfaces the listing covers.
+fn listedInterfaces(resolver Resolver, patterns String) texts.List {
+    if patterns != "" return expandedInterfaces(resolver, patterns)
+    if exclusiveActive(resolver) {
+        const name = exclusiveInterface(resolver)
+        if name == "" return texts.NewList()
+        return list(name)
+    }
+    orderedInterfaces(resolver)
+}
+
+fn listResolv(resolver Resolver, interfacesOnly bool, patterns String) Listing {
+    if !isDirectoryPath(interfaceDir(resolver)) return Listing { Code = 0 Output = "" }
+    const report = patterns != "" && !resolver.Force
+    var code i32 = 0
+    if exclusiveActive(resolver) || patterns != "" {
+        code = 1
+    }
+    const names = uniqueWords(listedInterfaces(resolver, patterns))
+    var builder = text.NewBuilder()
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if !isFileIn(interfaceDir(resolver), name) {
+            if report {
+                errorLine("No resolv.conf for interface " + name)
+                code = 2
+            }
+            continue
+        }
+        if !interfaceAllowed(resolver, name) continue
+        if interfacesOnly {
+            discard builder.Write(name + " ")
+            if code == 1 {
+                code = 0
+            }
+            continue
+        }
+        match echoResolv(resolver, name) {
+            Some(block): {
+                discard builder.Write(block + "\n")
+                if code == 1 {
+                    code = 0
+                }
+            }
+            None: {}
+        }
+    }
+    if interfacesOnly {
+        discard builder.Write("\n")
+    }
+    const output = builder.Finish() else {
+        return Listing { Code = 2 Output = "" }
+    }
+    Listing { Code = code Output = output }
+}

@@ -62,3 +62,25 @@ fn removeScratch(path String) void {
     if path == "" return
     discard fs.RemoveFile(path)
 }
+
+// Writes a whole file readable by everyone, as umask 022 leaves it.
+fn writeModeText(path String, content String) bool {
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
+    const descriptor = linux.OpenFile(path, flags, 420) else {
+        return false
+    }
+    const written = linux.WriteAll(descriptor, bytes.FromText(content))
+    linux.CloseDescriptor(descriptor)
+    match written {
+        Ok: true
+        Err(_): false
+    }
+}
+
+// Whether anything exists at a path, as test -e checks.
+fn pathExists(path String) bool {
+    const found = fs.Exists(path) else {
+        return false
+    }
+    found
+}

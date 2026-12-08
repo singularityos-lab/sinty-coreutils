@@ -1,0 +1,353 @@
+package coreutils
+
+import linux
+import std.fs
+import std.io
+import std.text
+import sysfiles
+import texts
+
+fn resolvconfUsage(name String) String {
+    "Usage: " + name + " [options] command [argument]\n" +
+        "\n" +
+        "Inform the system about any DNS updates.\n" +
+        "\n" +
+        "Commands:\n" +
+        "  -a $INTERFACE    Add DNS information to the specified interface\n" +
+        "                   (DNS supplied via stdin in resolv.conf format)\n" +
+        "  -C $PATTERN      Deprecate DNS information for matched interfaces\n" +
+        "  -c $PATTERN      Configure DNS information for matched interfaces\n" +
+        "  -d $INTERFACE    Delete DNS information from the specified interface\n" +
+        "  -h               Show this help cruft\n" +
+        "  -i [$PATTERN]    Show interfaces that have supplied DNS information\n" +
+        "                   optionally from interfaces that match the specified\n" +
+        "                   pattern\n" +
+        "  -l [$PATTERN]    Show DNS information, optionally from interfaces\n" +
+        "                   that match the specified pattern\n" +
+        "\n" +
+        "  -u               Run updates from our current DNS information\n" +
+        "  --version        Echo the " + name + " version\n" +
+        "\n" +
+        "Options:\n" +
+        "  -f               Ignore non existent interfaces\n" +
+        "  -m metric        Give the added DNS information a metric\n" +
+        "  -p               Mark the interface as private\n" +
+        "  -x               Mark the interface as exclusive\n" +
+        "\n" +
+        "Subscriber and System Init Commands:\n" +
+        "  -I               Init the state dir\n" +
+        "  -r $SERVICE      Restart the system service\n" +
+        "                   (restarting a non-existent or non-running service\n" +
+        "                    should have no output and return 0)\n" +
+        "  -R               Show the system service restart command\n" +
+        "  -v [$PATTERN]    echo NEWDOMAIN, NEWSEARCH and NEWNS variables to\n" +
+        "  \t\t   the console\n" +
+        "  -V [$PATTERN]    Same as -v, but only uses configuration in\n" +
+        "                   /etc/resolvconf.conf"
+}
+
+fn newResolver(shown String) Resolver {
+    var sysConfDir = "/etc"
+    var settings = emptySettings()
+    var interfaceOrder = "lo lo[0-9]*"
+    if isRegularFile("/etc/resolvconf.conf") {
+        settings = readSettings("/etc/resolvconf.conf")
+        interfaceOrder = setting(settings, "interface_order", interfaceOrder)
+    }
+    if !isRegularFile("/etc/resolvconf.conf") && isDirectoryPath("/etc/resolvconf") {
+        sysConfDir = "/etc/resolvconf"
+        if isRegularFile("/etc/resolvconf/interface-order") {
+            const order = fs.ReadTextSync("/etc/resolvconf/interface-order", 65536) else {
+                return newResolver(shown)
+            }
+            interfaceOrder = Chomped(order)
+        }
+    }
+    var varDir = setting(settings, "state_dir", "")
+    if varDir == "" {
+        varDir = "/run/resolvconf"
+    }
+    Resolver {
+        Shown = text.Copy(shown)
+        LocalNameservers = setting(settings, "local_nameservers", "127.* 0.0.0.0 255.255.255.255 ::1")
+        DynamicOrder = setting(settings, "dynamic_order", "tap[0-9]* tun[0-9]* vpn vpn[0-9]* wg[0-9]* ppp[0-9]* ippp[0-9]*")
+        NameServerBlacklist = setting(settings, "name_server_blacklist", "0.0.0.0")
+        InterfaceOrder = interfaceOrder
+        Settings = settings
+        SysConfDir = sysConfDir
+        VarDir = varDir
+        Force = false
+        Exclusive = variable("IF_EXCLUSIVE")
+        Metric = variable("IF_METRIC")
+        Private = variable("IF_PRIVATE")
+        AllInterfaces = false
+    }
+}
+
+// Drops trailing newlines, as verb substitution does.
+fn Chomped(value String) String {
+    var end = text.ByteLen(value)
+    while end > 0 && texts.ByteAt(value, end - 1) == 10 {
+        end -= 1
+    }
+    texts.Slice(value, 0, end)
+}
+
+// The verb and options getopts found.
+struct ResolvRequest {
+    Command String
+    Interface String
+    Rest texts.List
+    ConfigurationOnly bool
+    Stop i32
+}
+
+fn optionTakesArgument(option String) bool {
+    option == "a" || option == "C" || option == "c" || option == "d" || option == "m"
+}
+
+fn knownOption(option String) bool {
+    text.Contains("aCcDdfhIilmpRruvVx", option)
+}
+
+fn readResolvOptions(&resolver Resolver, given texts.List) ResolvRequest {
+    var request = ResolvRequest {
+        Command = ""
+        Interface = ""
+        Rest = texts.NewList()
+        ConfigurationOnly = false
+        Stop = -1
+    }
+    var index = 0
+    while index < given.Len() {
+        const word = given.At(index)
+        if word == "--" {
+            index += 1
+            break
+        }
+        if !text.StartsWith(word, "-") || word == "-" break
+        index += 1
+        var at u64 = 1
+        while at < text.ByteLen(word) {
+            const option = texts.Slice(word, at, at + 1)
+            at += 1
+            if !knownOption(option) {
+                errorLine(resolver.Shown + ": illegal option -- " + option)
+                request.Stop = 1
+                return request
+            }
+            var argument = ""
+            if optionTakesArgument(option) {
+                if at < text.ByteLen(word) {
+                    argument = texts.Slice(word, at, text.ByteLen(word))
+                    at = text.ByteLen(word)
+                }
+                if argument == "" {
+                    if index >= given.Len() {
+                        errorLine(resolver.Shown + ": option requires an argument -- " + option)
+                        request.Stop = 1
+                        return request
+                    }
+                    argument = text.Copy(given.At(index))
+                    index += 1
+                }
+            }
+            applyOption(&resolver, &request, option, argument)
+            if request.Stop >= 0 return request
+        }
+    }
+    while index < given.Len() {
+        request.Rest.Append(text.Copy(given.At(index)))
+        index += 1
+    }
+    request
+}
+
+fn applyOption(&resolver Resolver, &request ResolvRequest, option String, argument String) void {
+    if option == "f" {
+        resolver.Force = true
+        return
+    }
+    if option == "h" {
+        out(resolvconfUsage(baseName(resolver.Shown)))
+        request.Stop = 0
+        return
+    }
+    if option == "m" {
+        resolver.Metric = text.Copy(argument)
+        return
+    }
+    if option == "p" {
+        resolver.Private = "1"
+        return
+    }
+    if option == "x" {
+        resolver.Exclusive = "1"
+        return
+    }
+    if option == "V" {
+        request.ConfigurationOnly = true
+        if resolver.LocalNameservers == "127.* 0.0.0.0 255.255.255.255 ::1" {
+            resolver.LocalNameservers = ""
+        }
+        return
+    }
+    request.Command = text.Copy(option)
+    request.Interface = text.Copy(argument)
+}
+
+fn usageError(resolver Resolver, message String) i32 {
+    out(resolvconfUsage(baseName(resolver.Shown)))
+    out("")
+    errorLine(message)
+    1
+}
+
+// resolvconf: keeps the DNS information each interface supplies and
+// writes resolv.conf from it, as openresolv does.
+fn resolvConf(shown String, given texts.List) i32 {
+    if given.Len() > 0 && given.At(0) == "--version" {
+        out("openresolv 3.13.2")
+        out("Copyright (c) 2007-2020 Roy Marples")
+        return 0
+    }
+    var resolver = newResolver(shown)
+    const request = readResolvOptions(&resolver, given)
+    if request.Stop >= 0 return request.Stop
+    var arguments = text.Copy(request.Interface)
+    if request.Rest.Len() > 0 {
+        if arguments != "" {
+            arguments = arguments + " "
+        }
+        arguments = arguments + texts.Join(request.Rest, " ")
+    }
+    const verb = text.Copy(request.Command)
+    if verb == "I" return initStateDir(resolver)
+    if verb == "D" return makeConfigDirectories(request.Rest)
+    if verb == "l" || verb == "i" {
+        resolver.AllInterfaces = true
+        const listing = listResolv(resolver, verb == "i", arguments)
+        discard io.WriteStdoutText(listing.Output)
+        return listing.Code
+    }
+    if verb == "r" || verb == "R" return restartRequest(resolver, verb, arguments)
+    if verb == "v" || request.ConfigurationOnly {
+        printVars(makeVars(resolver, request.Interface, request.ConfigurationOnly))
+        return 0
+    }
+    if verb == "a" || verb == "d" || verb == "C" || verb == "c" {
+        if request.Interface == "" return errorExit("Interface not specified")
+    }
+    if verb != "a" && verb != "d" && verb != "C" && verb != "c" && verb != "u" {
+        if verb != "" && verb != "h" {
+            return usageError(resolver, "Unknown option " + verb)
+        }
+        out(resolvconfUsage(baseName(resolver.Shown)))
+        return 0
+    }
+    if verb == "a" {
+        const refused = refusedInterfaceName(request.Interface)
+        if refused != "" return errorExit(refused)
+        if linux.IsTerminal(0) return errorExit("No file given via stdin")
+    }
+    changeState(resolver, verb, request.Interface, arguments)
+}
+
+fn errorExit(message String) i32 {
+    errorLine(message)
+    1
+}
+
+fn refusedInterfaceName(name String) String {
+    var inside = list("/")
+    inside.Append("\\")
+    inside.Append(" ")
+    inside.Append("*")
+    var index = 0
+    while index < inside.Len() {
+        const piece = inside.At(index)
+        index += 1
+        if text.Contains(name, piece) return piece + " not allowed in interface name"
+    }
+    var leading = list(".")
+    leading.Append("-")
+    leading.Append("~")
+    index = 0
+    while index < leading.Len() {
+        const piece = leading.At(index)
+        index += 1
+        if text.StartsWith(name, piece) return piece + " not allowed at start of interface name"
+    }
+    ""
+}
+
+fn initStateDir(resolver Resolver) i32 {
+    if !isDirectoryPath(resolver.VarDir) return 0
+    const entries = sysfiles.Children(resolver.VarDir)
+    var index = 0
+    while index < entries.Len() {
+        const path = resolver.VarDir + "/" + entries.At(index)
+        index += 1
+        removeTree(path)
+    }
+    0
+}
+
+fn makeConfigDirectories(paths texts.List) i32 {
+    var index = 0
+    while index < paths.Len() {
+        const path = paths.At(index)
+        index += 1
+        if path == "" continue
+        const parts = texts.Split(path, 47)
+        if parts.Len() < 2 continue
+        const directory = texts.Slice(path, 0, text.ByteLen(path) - text.ByteLen(parts.At(parts.Len() - 1)) - 1)
+        if directory == "" || isDirectoryPath(directory) continue
+        if !sysfiles.MakeDirectories(directory) return 1
+    }
+    0
+}
+
+// The program that answers for the system's services, when there is one.
+fn systemctlPath() String {
+    if !existsIn("/run/systemd", "private") return ""
+    if executable("/bin/systemctl") return "/bin/systemctl"
+    if executable("/usr/bin/systemctl") return "/usr/bin/systemctl"
+    ""
+}
+
+fn executable(path String) bool {
+    const found = fs.IsExecutable(path) else {
+        return false
+    }
+    found
+}
+
+fn restartRequest(resolver Resolver, verb String, arguments String) i32 {
+    const systemctl = systemctlPath()
+    if systemctl == "" {
+        errorLine("could not detect a useable init system")
+        return 1
+    }
+    if verb == "R" {
+        out("if " + systemctl + " --quiet is-active $1.unit")
+        out("then")
+        out("\t" + systemctl + " restart $1.unit")
+        out("fi")
+        return 0
+    }
+    const services = texts.Fields(arguments)
+    if services.Len() == 0 return 0
+    restartService(systemctl, services.At(0))
+}
+
+// Restarts a unit only when it runs, as resolvconf -r does.
+fn restartService(systemctl String, unit String) i32 {
+    var check = list("--quiet")
+    check.Append("is-active")
+    check.Append(unit + ".unit")
+    if foreground(systemctl, check) != 0 return 0
+    var restart = list("restart")
+    restart.Append(unit + ".unit")
+    foreground(systemctl, restart)
+}
