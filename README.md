@@ -24,9 +24,9 @@ replaces.
 `feed-pager` is internal: `zless` and `zmore` use it to feed the pager.
 
 Where the scripts call other programs, such as `gzip`, `grep`, `ip`, `wg`, `nft`, `ssh` or `curl`,
-the tools call the same programs. They need no shell, except `wg-quick`, which runs the
-`PreUp`, `PostUp`, `PreDown` and `PostDown` hooks of a configuration with `sh -c`, as its usage
-text says.
+the tools call the same programs. They need a shell only for commands written in a configuration:
+`wg-quick` runs the `PreUp`, `PostUp`, `PreDown` and `PostDown` hooks with `sh -c`, and
+`resolvconf` runs `libc_restart` from `resolvconf.conf` the same way.
 
 ## Build
 
