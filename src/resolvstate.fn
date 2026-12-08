@@ -95,26 +95,8 @@ fn changeState(
     name String,
     arguments String
 ) i32 {
-    if !isDirectoryPath(resolver.varDir) &&
-        !sysfiles.MakeDirectories(resolver.varDir) {
-        return errorExit("Failed to create needed directory " + resolver.varDir)
-    }
-    if !isDirectoryPath(interfaceDir(resolver)) {
-        if !sysfiles.MakeDirectories(interfaceDir(resolver)) {
-            return errorExit("Failed to create needed directory " +
-                interfaceDir(resolver))
-        }
-        if verb == "d" {
-            if resolver.force return 0
-            const names = texts.Fields(arguments)
-            var index = 0
-            while index < names.Len() {
-                errorLine("No resolv.conf for interface " + names.At(index))
-                index += 1
-            }
-            return 1
-        }
-    }
+    const prepared = prepareDirectories(resolver, verb, arguments)
+    if prepared >= 0 return prepared
     if !linux.Writable(resolver.varDir) {
         return errorExit("Cannot write to " + lockDir(resolver))
     }
@@ -126,18 +108,49 @@ fn changeState(
         resolv = Chomped(texts.Lossy(typed))
     }
     if !takeLock(resolver) return 1
-    const changed = applyChange(resolver, verb, name, arguments, resolv)
-    if changed < 0 {
-        releaseLock(resolver)
-        return 0
-    }
-    if changed > 0 {
-        releaseLock(resolver)
-        return changed - 1
-    }
-    const code = runSubscribers(resolver, verb, name)
+    const code = lockedChange(resolver, verb, name, arguments, resolv)
     releaseLock(resolver)
     code
+}
+
+// Creates the state directories, or returns the exit status when a delete
+// finds there was never any state.
+fn prepareDirectories(
+    resolver resolverState,
+    verb String,
+    arguments String
+) i32 {
+    if !isDirectoryPath(resolver.varDir) &&
+        !sysfiles.MakeDirectories(resolver.varDir) {
+        return errorExit("Failed to create needed directory " + resolver.varDir)
+    }
+    if isDirectoryPath(interfaceDir(resolver)) return -1
+    if !sysfiles.MakeDirectories(interfaceDir(resolver)) {
+        return errorExit("Failed to create needed directory " +
+            interfaceDir(resolver))
+    }
+    if verb != "d" return -1
+    if resolver.force return 0
+    const names = texts.Fields(arguments)
+    var index = 0
+    while index < names.Len() {
+        errorLine("No resolv.conf for interface " + names.At(index))
+        index += 1
+    }
+    1
+}
+
+fn lockedChange(
+    resolver resolverState,
+    verb String,
+    name String,
+    arguments String,
+    resolv String
+) i32 {
+    const changed = applyChange(resolver, verb, name, arguments, resolv)
+    if changed < 0 return 0
+    if changed > 0 return changed - 1
+    runSubscribers(resolver, verb, name)
 }
 
 // Applies one change: 0 when subscribers must run, -1 when nothing
@@ -158,7 +171,6 @@ fn applyChange(
 
 fn addInterface(resolver resolverState, name String, resolv String) i32 {
     const file = interfaceDir(resolver) + "/" + name
-    var changed = false
     var changedFile = true
     if existsIn(interfaceDir(resolver), name) {
         const current = fs.ReadTextSync(file, 16777216) else {
@@ -166,7 +178,19 @@ fn addInterface(resolver resolverState, name String, resolv String) i32 {
         }
         changedFile = Chomped(current) != resolv
     }
-    changed = changedFile
+    const metricChanged = replaceMetric(resolver, name)
+    const privateChanged = markPrivate(resolver, name)
+    const exclusiveChanged = markExclusive(resolver, name)
+    if changedFile {
+        if !writeText(file, resolv + "\n", false) return 2
+        return 0
+    }
+    if !metricChanged && !privateChanged && !exclusiveChanged return -1
+    0
+}
+
+// Replaces the interface's metric marker; true when the metric changed.
+fn replaceMetric(resolver resolverState, name String) bool {
     if !isDirectoryPath(metricDir(resolver)) {
         discard madeDirectory(metricDir(resolver))
     }
@@ -184,24 +208,10 @@ fn addInterface(resolver resolverState, name String, resolv String) i32 {
         removePath(metricDir(resolver) + "/" + oldMetrics.At(index))
         index += 1
     }
-    if oldMetrics.Len() > 0 && texts.Join(oldMetrics, " ") != newMetric {
-        changed = true
-    }
     if newMetric != "" {
         discard writeMarker(metricDir(resolver) + "/" + newMetric)
     }
-    if markPrivate(resolver, name) {
-        changed = true
-    }
-    if markExclusive(resolver, name) {
-        changed = true
-    }
-    if changedFile {
-        if !writeText(file, resolv + "\n", false) return 2
-        return 0
-    }
-    if !changed return -1
-    0
+    oldMetrics.Len() > 0 && texts.Join(oldMetrics, " ") != newMetric
 }
 
 fn markPrivate(resolver resolverState, name String) bool {
@@ -219,21 +229,9 @@ fn markPrivate(resolver resolverState, name String) bool {
 
 fn markExclusive(resolver resolverState, name String) bool {
     const directory = exclusiveDir(resolver)
-    const entries = entriesOf(directory)
-    var old = ""
-    var first = ""
-    var index = 0
-    while index < entries.Len() {
-        const entry = entries.At(index)
-        index += 1
-        if !isFileIn(directory, entry) continue
-        if first == "" {
-            first = text.Copy(entry)
-        }
-        if old == "" && afterBlank(entry) == name {
-            old = text.Copy(entry)
-        }
-    }
+    const found = exclusiveMarkers(directory, name)
+    const first = found.At(0)
+    const old = found.At(1)
     if !truthy(resolver.exclusive) {
         if old == "" return false
         removePath(directory + "/" + old)
@@ -253,6 +251,29 @@ fn markExclusive(resolver resolverState, name String) bool {
     }
     discard writeMarker(directory + "/" + decimalText(position) + " " + name)
     true
+}
+
+// The first exclusive marker and the one for this interface, each empty
+// when there is none.
+fn exclusiveMarkers(directory String, name String) texts.List {
+    const entries = entriesOf(directory)
+    var old = ""
+    var first = ""
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if !isFileIn(directory, entry) continue
+        if first == "" {
+            first = text.Copy(entry)
+        }
+        if old == "" && afterBlank(entry) == name {
+            old = text.Copy(entry)
+        }
+    }
+    var found = list(first)
+    found.Append($old)
+    found
 }
 
 fn decimalOf(value String) u64 {
@@ -275,26 +296,32 @@ fn deleteInterfaces(resolver resolverState, arguments String) i32 {
         if !existsIn(interfaceDir(resolver), name) && !resolver.force {
             errorLine("No resolv.conf for interface " + name)
         }
-        removePath(interfaceDir(resolver) + "/" + name)
-        const metrics = metricEntries(resolver, name)
-        var at = 0
-        while at < metrics.Len() {
-            removePath(metricDir(resolver) + "/" + metrics.At(at))
-            at += 1
-        }
-        removePath(privateDir(resolver) + "/" + name)
-        const exclusive = entriesOf(exclusiveDir(resolver))
-        at = 0
-        while at < exclusive.Len() {
-            if text.EndsWith(exclusive.At(at), " " + name) {
-                removePath(exclusiveDir(resolver) + "/" + exclusive.At(at))
-            }
-            at += 1
-        }
+        forgetInterface(resolver, name)
     }
     if changed return 0
     if resolver.force return 1
     2
+}
+
+// Removes an interface's configuration with its metric, private and
+// exclusive markers.
+fn forgetInterface(resolver resolverState, name String) void {
+    removePath(interfaceDir(resolver) + "/" + name)
+    const metrics = metricEntries(resolver, name)
+    var at = 0
+    while at < metrics.Len() {
+        removePath(metricDir(resolver) + "/" + metrics.At(at))
+        at += 1
+    }
+    removePath(privateDir(resolver) + "/" + name)
+    const exclusive = entriesOf(exclusiveDir(resolver))
+    at = 0
+    while at < exclusive.Len() {
+        if text.EndsWith(exclusive.At(at), " " + name) {
+            removePath(exclusiveDir(resolver) + "/" + exclusive.At(at))
+        }
+        at += 1
+    }
 }
 
 fn deprecateInterfaces(resolver resolverState, arguments String) i32 {

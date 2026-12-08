@@ -182,6 +182,32 @@ fn exclusiveInterface(resolver resolverState) String {
 // Every interface in the order resolvconf weighs them.
 fn orderedInterfaces(resolver resolverState) texts.List {
     const directory = interfaceDir(resolver)
+    var order = fixedOrder(resolver, directory)
+    order = joined(order, dynamicOrder(resolver, directory))
+    const all = entriesOf(directory)
+    var index = 0
+    while index < all.Len() {
+        const name = all.At(index)
+        index += 1
+        if isFileIn(directory, name) && !hasMetric(resolver, name) {
+            order.Append(text.Copy(name))
+        }
+    }
+    const metrics = entriesOf(metricDir(resolver))
+    index = 0
+    while index < metrics.Len() {
+        const entry = metrics.At(index)
+        index += 1
+        if isFileIn(metricDir(resolver), entry) {
+            order.Append(afterBlank(entry))
+        }
+    }
+    deprecatedLast(resolver, order)
+}
+
+// The interfaces interface_order names, each followed by its
+// sub-interfaces.
+fn fixedOrder(resolver resolverState, directory String) texts.List {
     var order = texts.NewList()
     const fixed = expandedInterfaces(resolver, resolver.interfaceOrder)
     var index = 0
@@ -200,8 +226,15 @@ fn orderedInterfaces(resolver resolverState) texts.List {
             at += 1
         }
     }
+    order
+}
+
+// The interfaces dynamic_order names that carry no metric, each followed
+// by its sub-interfaces without one.
+fn dynamicOrder(resolver resolverState, directory String) texts.List {
+    var order = texts.NewList()
     const dynamic = expandedInterfaces(resolver, resolver.dynamicOrder)
-    index = 0
+    var index = 0
     while index < dynamic.Len() {
         const name = dynamic.At(index)
         index += 1
@@ -218,27 +251,13 @@ fn orderedInterfaces(resolver resolverState) texts.List {
             }
         }
     }
-    const all = entriesOf(directory)
-    index = 0
-    while index < all.Len() {
-        const name = all.At(index)
-        index += 1
-        if isFileIn(directory, name) && !hasMetric(resolver, name) {
-            order.Append(text.Copy(name))
-        }
-    }
-    const metrics = entriesOf(metricDir(resolver))
-    index = 0
-    while index < metrics.Len() {
-        const entry = metrics.At(index)
-        index += 1
-        if isFileIn(metricDir(resolver), entry) {
-            order.Append(afterBlank(entry))
-        }
-    }
+    order
+}
+
+fn deprecatedLast(resolver resolverState, order texts.List) texts.List {
     var active = texts.NewList()
     var deprecated = texts.NewList()
-    index = 0
+    var index = 0
     while index < order.Len() {
         const name = order.At(index)
         index += 1
@@ -347,32 +366,9 @@ fn listResolv(
     var builder = text.NewBuilder()
     var index = 0
     while index < names.Len() {
-        const name = names.At(index)
+        code = listedEntry(resolver, &builder, names.At(index),
+            interfacesOnly, report, code)
         index += 1
-        if !isFileIn(interfaceDir(resolver), name) {
-            if report {
-                errorLine("No resolv.conf for interface " + name)
-                code = 2
-            }
-            continue
-        }
-        if !interfaceAllowed(resolver, name) continue
-        if interfacesOnly {
-            put(&builder, name + " ")
-            if code == 1 {
-                code = 0
-            }
-            continue
-        }
-        match echoResolv(resolver, name) {
-            Some(block): {
-                put(&builder, block + "\n")
-                if code == 1 {
-                    code = 0
-                }
-            }
-            None: {}
-        }
     }
     if interfacesOnly {
         put(&builder, "\n")
@@ -381,4 +377,39 @@ fn listResolv(
         return listingResult { code = 2 output = "" }
     }
     listingResult { code = code output = output }
+}
+
+// Lists one interface, by name or with its configuration, and returns the
+// exit status as it stands after it.
+fn listedEntry(
+    resolver resolverState,
+    &builder text.Builder,
+    name String,
+    interfacesOnly bool,
+    report bool,
+    code i32
+) i32 {
+    if !isFileIn(interfaceDir(resolver), name) {
+        if !report return code
+        errorLine("No resolv.conf for interface " + name)
+        return 2
+    }
+    if !interfaceAllowed(resolver, name) return code
+    if interfacesOnly {
+        put(&builder, name + " ")
+        return listedCode(code)
+    }
+    match echoResolv(resolver, name) {
+        Some(block): {
+            put(&builder, block + "\n")
+            listedCode(code)
+        }
+        None: code
+    }
+}
+
+// A listed interface turns "nothing matched" into success.
+fn listedCode(code i32) i32 {
+    if code == 1 return 0
+    code
 }

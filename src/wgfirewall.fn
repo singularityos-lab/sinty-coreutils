@@ -28,23 +28,40 @@ fn addressOf(line String) String {
 fn addDefault(&wg wgQuickState, network String) i32 {
     var table = fwmark(wg)
     if table == "" {
-        var number u64 = 51820
-        while routeTableUsed(number) {
-            number += 1
-        }
-        table = decimalText(number)
+        table = freeTable()
         const code = logged(words("wg set " + wg.interfaceName + " fwmark " +
                 table))
         if code != 0 return code
     }
     var family = "-4"
-    var iptables = "iptables"
-    var pf = "ip"
     if text.Contains(network, ":") {
         family = "-6"
-        iptables = "ip6tables"
-        pf = "ip6"
     }
+    var code = defaultRules(wg, family, network, table)
+    if code != 0 return code
+    code = markRules(wg, family, table)
+    if code != 0 return code
+    wg.haveSetFirewall = true
+    0
+}
+
+// The first routing table from 51820 up that holds no routes.
+fn freeTable() String {
+    var number u64 = 51820
+    while routeTableUsed(number) {
+        number += 1
+    }
+    decimalText(number)
+}
+
+// Sends everything not marked by WireGuard itself through the tunnel's
+// table, keeping routes more specific than the default in main.
+fn defaultRules(
+    wg wgQuickState,
+    family String,
+    network String,
+    table String
+) i32 {
     var code = logged(words("ip " + family + " rule add not fwmark " + table +
             " table " + table))
     if code != 0 return code
@@ -60,11 +77,54 @@ fn addDefault(&wg wgQuickState, network String) i32 {
     route.Append(text.Copy(wg.interfaceName))
     route.Append("table")
     route.Append(text.Copy(table))
-    code = logged(route)
-    if code != 0 return code
-    const marker = ruleMarker(wg)
+    logged(route)
+}
+
+// Drops spoofed traffic for the tunnel addresses and keeps the mark on
+// replies, through nft when it is there and iptables-restore otherwise.
+fn markRules(wg wgQuickState, family String, table String) i32 {
+    var pf = "ip"
+    var iptables = "iptables"
+    if family == "-6" {
+        pf = "ip6"
+        iptables = "ip6tables"
+    }
+    const addresses = tunnelAddresses(wg, family)
+    if family == "-4" {
+        const code = logged(words(
+                "sysctl -q net.ipv4.conf.all.src_valid_mark=1"))
+        if code != 0 return code
+    }
+    if hasProgram("nft") {
+        return loggedWithFile(words("nft -f /dev/fd/63"),
+            nftRules(wg, pf, table, addresses))
+    }
+    loggedWithInput(words(iptables + "-restore -n"),
+        restoreRules(wg, table, addresses))
+}
+
+fn tunnelAddresses(wg wgQuickState, family String) texts.List {
+    var found = texts.NewList()
+    const lines = texts.Lines(capturedText("ip -o " + family +
+            " addr show dev " + wg.interfaceName))
+    var index = 0
+    while index < lines.Len() {
+        const address = addressOf(lines.At(index))
+        index += 1
+        if address != "" {
+            found.Append(text.Copy(address))
+        }
+    }
+    found
+}
+
+fn nftRules(
+    wg wgQuickState,
+    pf String,
+    table String,
+    addresses texts.List
+) String {
     const nftable = "wg-quick-" + wg.interfaceName
-    var restore = "*raw\n"
     var nft = "add table " + pf + " " + nftable + "\n"
     nft = nft + "add chain " + pf + " " + nftable +
         " preraw { type filter hook prerouting priority -300; }\n"
@@ -72,73 +132,59 @@ fn addDefault(&wg wgQuickState, network String) i32 {
         " premangle { type filter hook prerouting priority -150; }\n"
     nft = nft + "add chain " + pf + " " + nftable +
         " postmangle { type filter hook postrouting priority -150; }\n"
-    const addresses = texts.Lines(capturedText("ip -o " + family +
-            " addr show dev " + wg.interfaceName))
     var index = 0
     while index < addresses.Len() {
-        const address = addressOf(addresses.At(index))
-        index += 1
-        if address == "" continue
-        restore = restore + "-I PREROUTING ! -i " + wg.interfaceName + " -d " +
-            address +
-            " -m addrtype ! --src-type LOCAL -j DROP " + marker + "\n"
         nft = nft + "add rule " + pf + " " + nftable + " preraw iifname != \"" +
-            wg.interfaceName +
-            "\" " + pf + " daddr " + address + " fib saddr type != local drop\n"
+            wg.interfaceName + "\" " + pf + " daddr " + addresses.At(index) +
+            " fib saddr type != local drop\n"
+        index += 1
     }
-    restore = restore + "COMMIT\n*mangle\n-I POSTROUTING -m mark --mark " +
-        table +
-        " -p udp -j CONNMARK --save-mark " + marker +
-        "\n-I PREROUTING -p udp -j CONNMARK --restore-mark " +
-        marker + "\nCOMMIT\n"
     nft = nft + "add rule " + pf + " " + nftable +
-        " postmangle meta l4proto udp mark " + table +
-        " ct mark set mark \n"
-    nft = nft + "add rule " + pf + " " + nftable +
+        " postmangle meta l4proto udp mark " + table + " ct mark set mark \n"
+    nft + "add rule " + pf + " " + nftable +
         " premangle meta l4proto udp meta mark set ct mark \n"
-    if family == "-4" {
-        code = logged(words("sysctl -q net.ipv4.conf.all.src_valid_mark=1"))
-        if code != 0 return code
+}
+
+fn restoreRules(wg wgQuickState, table String, addresses texts.List) String {
+    const marker = ruleMarker(wg)
+    var restore = "*raw\n"
+    var index = 0
+    while index < addresses.Len() {
+        restore = restore + "-I PREROUTING ! -i " + wg.interfaceName + " -d " +
+            addresses.At(index) + " -m addrtype ! --src-type LOCAL -j DROP " +
+            marker + "\n"
+        index += 1
     }
-    if hasProgram("nft") {
-        code = loggedWithFile(words("nft -f /dev/fd/63"), nft)
-    }
-    if !hasProgram("nft") {
-        code = loggedWithInput(words(iptables + "-restore -n"), restore)
-    }
-    if code != 0 return code
-    wg.haveSetFirewall = true
-    0
+    restore + "COMMIT\n*mangle\n-I POSTROUTING -m mark --mark " + table +
+        " -p udp -j CONNMARK --save-mark " + marker +
+        "\n-I PREROUTING -p udp -j CONNMARK --restore-mark " + marker +
+        "\nCOMMIT\n"
 }
 
 fn removeFirewall(wg wgQuickState) i32 {
     if hasProgram("nft") {
-        var nft = ""
-        const tables = texts.Lines(capturedText("nft list tables"))
-        var index = 0
-        while index < tables.Len() {
-            const line = texts.Trim(tables.At(index))
-            index += 1
-            if text.EndsWith(line, " wg-quick-" + wg.interfaceName) {
-                nft = nft + "delete " + line + "\n"
-            }
-        }
-        if nft != "" {
-            const code = loggedWithFile(words("nft -f /dev/fd/63"), nft)
-            if code != 0 return code
-        }
-    }
-    if !hasProgram("iptables") return 0
-    var tools = list("iptables")
-    tools.Append("ip6tables")
-    var t = 0
-    while t < tools.Len() {
-        const tool = tools.At(t)
-        t += 1
-        const code = removeIptablesRules(wg, tool)
+        const code = removeNftTables(wg)
         if code != 0 return code
     }
-    0
+    if !hasProgram("iptables") return 0
+    const code = removeIptablesRules(wg, "iptables")
+    if code != 0 return code
+    removeIptablesRules(wg, "ip6tables")
+}
+
+fn removeNftTables(wg wgQuickState) i32 {
+    var nft = ""
+    const tables = texts.Lines(capturedText("nft list tables"))
+    var index = 0
+    while index < tables.Len() {
+        const line = texts.Trim(tables.At(index))
+        index += 1
+        if text.EndsWith(line, " wg-quick-" + wg.interfaceName) {
+            nft = nft + "delete " + line + "\n"
+        }
+    }
+    if nft == "" return 0
+    loggedWithFile(words("nft -f /dev/fd/63"), nft)
 }
 
 fn removeIptablesRules(wg wgQuickState, tool String) i32 {
@@ -191,24 +237,25 @@ fn deleteInterface(wg wgQuickState) i32 {
     const table = fwmark(wg)
     if (wg.table == "" || wg.table == "auto") && table != "" &&
         routesEverything(wg) {
-        var families = list("-4")
-        families.Append("-6")
-        var f = 0
-        while f < families.Len() {
-            const family = families.At(f)
-            f += 1
-            while ruleListed(family, "lookup " + table) {
-                const code = logged(words("ip " + family +
-                        " rule delete table " + table))
-                if code != 0 return code
-            }
-            while ruleListed(family,
-                "from all lookup main suppress_prefixlength 0") {
-                const code = logged(words("ip " + family +
-                        " rule delete table main suppress_prefixlength 0"))
-                if code != 0 return code
-            }
-        }
+        var code = removeFwmarkRules("-4", table)
+        if code != 0 return code
+        code = removeFwmarkRules("-6", table)
+        if code != 0 return code
     }
     logged(words("ip link delete dev " + wg.interfaceName))
+}
+
+// Removes the rules addDefault made for one address family.
+fn removeFwmarkRules(family String, table String) i32 {
+    while ruleListed(family, "lookup " + table) {
+        const code = logged(words("ip " + family + " rule delete table " +
+                table))
+        if code != 0 return code
+    }
+    while ruleListed(family, "from all lookup main suppress_prefixlength 0") {
+        const code = logged(words("ip " + family +
+                " rule delete table main suppress_prefixlength 0"))
+        if code != 0 return code
+    }
+    0
 }

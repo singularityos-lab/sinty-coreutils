@@ -69,63 +69,87 @@ fn privateInterface(resolver resolverState, name String) bool {
 // Reads resolv.conf blocks the way parse_resolv does, adding to vars.
 fn parseResolv(resolver resolverState, &vars resolvVars, content String) void {
     const localPatterns = texts.Fields(resolver.localNameservers)
-    var domainSeen = false
-    var fresh = true
-    var servers = texts.NewList()
-    var private = false
-    var search = ""
+    var block = resolvBlock {
+        servers = texts.NewList()
+        search = ""
+        privateMode = false
+        fresh = true
+        domainSeen = false
+    }
     const lines = texts.Lines(content)
     var index = 0
     while index < lines.Len() {
         const line = texts.Trim(lines.At(index))
         index += 1
-        const stripped = resolvStrip(line)
-        if text.StartsWith(line, "# resolv.conf from ") {
-            if fresh {
-                fresh = false
-                private = privateInterface(resolver, texts.Slice(line, 19,
-                        text.ByteLen(line)))
-            }
-            continue
-        }
-        if text.StartsWith(line, "nameserver ") {
-            if matchesAny(localPatterns, stripped) {
-                appendWords(&vars.localEntries, stripped)
-                continue
-            }
-            appendWords(&servers, stripped)
-            continue
-        }
-        if text.StartsWith(line, "domain ") {
-            search = text.Copy(stripped)
-            if !domainSeen {
-                domainSeen = true
-                vars.domain = texts.Fields(stripped)
-            }
-            continue
-        }
-        if text.StartsWith(line, "search ") {
-            search = text.Copy(stripped)
-            continue
-        }
-        if line != "" continue
-        if servers.Len() > 0 && search != "" {
-            const joinedServers = texts.Join(servers, ",")
-            const domains = texts.Fields(search)
-            var at = 0
-            while at < domains.Len() {
-                vars.domains.Append(domains.At(at) + ":" + joinedServers)
-                at += 1
-            }
-        }
-        appendWords(&vars.search, search)
-        if !private {
-            vars.nameservers = joined(vars.nameservers, servers)
-        }
-        servers = texts.NewList()
-        search = ""
-        fresh = true
+        blockLine(resolver, &vars, &block, line, localPatterns)
     }
+}
+
+// What parseResolv knows about the interface block it is reading.
+struct resolvBlock {
+    servers texts.List
+    search String
+    privateMode bool
+    fresh bool
+    domainSeen bool
+}
+
+fn blockLine(
+    resolver resolverState,
+    &vars resolvVars,
+    &block resolvBlock,
+    line String,
+    localPatterns texts.List
+) void {
+    if text.StartsWith(line, "# resolv.conf from ") {
+        if block.fresh {
+            block.fresh = false
+            block.privateMode = privateInterface(resolver, texts.Slice(line,
+                    19, text.ByteLen(line)))
+        }
+        return
+    }
+    const stripped = resolvStrip(line)
+    if text.StartsWith(line, "nameserver ") {
+        if matchesAny(localPatterns, stripped) {
+            appendWords(&vars.localEntries, stripped)
+            return
+        }
+        appendWords(&block.servers, stripped)
+        return
+    }
+    if text.StartsWith(line, "domain ") || text.StartsWith(line, "search ") {
+        block.search = text.Copy(stripped)
+        if text.StartsWith(line, "domain ") && !block.domainSeen {
+            block.domainSeen = true
+            vars.domain = texts.Fields(stripped)
+        }
+        return
+    }
+    if line == "" {
+        closeBlock(&vars, &block)
+    }
+}
+
+// Ends an interface block at a blank line: its servers serve its search
+// domains, and its servers count unless the interface is private.
+fn closeBlock(&vars resolvVars, &block resolvBlock) void {
+    if block.servers.Len() > 0 && block.search != "" {
+        const joinedServers = texts.Join(block.servers, ",")
+        const domains = texts.Fields(block.search)
+        var at = 0
+        while at < domains.Len() {
+            vars.domains.Append(domains.At(at) + ":" + joinedServers)
+            at += 1
+        }
+    }
+    appendWords(&vars.search, block.search)
+    if !block.privateMode {
+        vars.nameservers = joined(vars.nameservers, block.servers)
+    }
+    block.servers = texts.NewList()
+    block.search = ""
+    block.fresh = true
 }
 
 // One replace rule, keyword/find/replace.
@@ -164,30 +188,13 @@ fn replaceLines(resolver resolverState, content String) String {
             value = texts.Trim(texts.Slice(line, text.ByteLen(keyword),
                     text.ByteLen(line)))
         }
-        var at = 0
-        while at < whole.Len() {
-            const rule = ruleParts(whole.At(at))
-            at += 1
-            if globMatch(rule.At(0), keyword) && globMatch(rule.At(1), value) {
-                value = text.Copy(rule.At(2))
-            }
-        }
+        value = replacedValue(whole, keyword, value)
         const subs = texts.Fields(value)
         var rebuilt = texts.NewList()
-        at = 0
+        var at = 0
         while at < subs.Len() {
-            var sub = text.Copy(subs.At(at))
+            rebuilt.Append(replacedValue(parts, keyword, subs.At(at)))
             at += 1
-            var r = 0
-            while r < parts.Len() {
-                const rule = ruleParts(parts.At(r))
-                r += 1
-                if globMatch(rule.At(0), keyword) && globMatch(rule.At(1),
-                    sub) {
-                    sub = text.Copy(rule.At(2))
-                }
-            }
-            rebuilt.Append($sub)
         }
         put(&builder, keyword + " " + texts.Join(rebuilt, " ") + "\n")
     }
@@ -195,6 +202,20 @@ fn replaceLines(resolver resolverState, content String) String {
         return ""
     }
     made
+}
+
+// Applies keyword/value/replacement rules in order to a value.
+fn replacedValue(rules texts.List, keyword String, value String) String {
+    var result = text.Copy(value)
+    var at = 0
+    while at < rules.Len() {
+        const rule = ruleParts(rules.At(at))
+        at += 1
+        if globMatch(rule.At(0), keyword) && globMatch(rule.At(1), result) {
+            result = text.Copy(rule.At(2))
+        }
+    }
+    result
 }
 
 fn configuredBlock(servers String, search String) String {
@@ -218,36 +239,45 @@ fn mergedDomains(resolver resolverState, vars resolvVars) texts.List {
     var seen = texts.NewList()
     var index = 0
     while index < vars.domains.Len() {
-        const entry = vars.domains.At(index)
+        const name = texts.Split(vars.domains.At(index), 58).At(0)
         index += 1
-        const name = texts.Split(entry, 58).At(0)
         if withoutMatches(domainBlacklist, list(name)).Len() == 0 continue
         if seen.Contains(name) continue
         seen.Append(text.Copy(name))
-        var servers = texts.NewList()
-        var at = 0
-        while at < vars.domains.Len() {
-            const other = vars.domains.At(at)
-            at += 1
-            const pieces = texts.Split(other, 58)
-            if pieces.At(0) != name continue
-            const listed = texts.Split(afterColon(other), 44)
-            var s = 0
-            while s < listed.Len() {
-                const server = listed.At(s)
-                s += 1
-                if server == "" || servers.Contains(server) ||
-                    matchesAny(serverBlacklist, server) {
-                    continue
-                }
-                servers.Append(text.Copy(server))
-            }
-        }
+        const servers = domainServers(vars, name, serverBlacklist)
         if servers.Len() > 0 {
             merged.Append(name + ":" + texts.Join(servers, ","))
         }
     }
     merged
+}
+
+// Every server any interface gives for a domain, once each and without
+// blacklisted ones.
+fn domainServers(
+    vars resolvVars,
+    name String,
+    serverBlacklist texts.List
+) texts.List {
+    var servers = texts.NewList()
+    var at = 0
+    while at < vars.domains.Len() {
+        const other = vars.domains.At(at)
+        at += 1
+        if texts.Split(other, 58).At(0) != name continue
+        const listed = texts.Split(afterColon(other), 44)
+        var s = 0
+        while s < listed.Len() {
+            const server = listed.At(s)
+            s += 1
+            if server == "" || servers.Contains(server) ||
+                matchesAny(serverBlacklist, server) {
+                continue
+            }
+            servers.Append(text.Copy(server))
+        }
+    }
+    servers
 }
 
 fn afterColon(entry String) String {

@@ -133,49 +133,60 @@ fn readResolvOptions(&resolver resolverState, given texts.List) resolvRequest {
         stop = -1
     }
     var index = 0
-    while index < given.Len() {
+    while index < given.Len() && request.stop < 0 {
         const word = given.At(index)
         if word == "--" {
             index += 1
             break
         }
         if !text.StartsWith(word, "-") || word == "-" break
-        index += 1
-        var at u64 = 1
-        while at < text.ByteLen(word) {
-            const option = texts.Slice(word, at, at + 1)
-            at += 1
-            if !knownOption(option) {
-                errorLine(resolver.shown + ": illegal option -- " + option)
-                request.stop = 1
-                return request
-            }
-            var argument = ""
-            if optionTakesArgument(option) {
-                if at < text.ByteLen(word) {
-                    argument = texts.Slice(word, at, text.ByteLen(word))
-                    at = text.ByteLen(word)
-                }
-                if argument == "" {
-                    if index >= given.Len() {
-                        errorLine(resolver.shown +
-                            ": option requires an argument -- " + option)
-                        request.stop = 1
-                        return request
-                    }
-                    argument = text.Copy(given.At(index))
-                    index += 1
-                }
-            }
-            applyOption(&resolver, &request, option, argument)
-            if request.stop >= 0 return request
-        }
+        index = resolvCluster(&resolver, &request, given, index)
     }
+    if request.stop >= 0 return request
     while index < given.Len() {
         request.rest.Append(text.Copy(given.At(index)))
         index += 1
     }
     request
+}
+
+// Reads the options clustered in one word and returns where the next word
+// starts.
+fn resolvCluster(
+    &resolver resolverState,
+    &request resolvRequest,
+    given texts.List,
+    at i32
+) i32 {
+    const word = given.At(at)
+    var next = at + 1
+    var position u64 = 1
+    while position < text.ByteLen(word) && request.stop < 0 {
+        const option = texts.Slice(word, position, position + 1)
+        position += 1
+        if !knownOption(option) {
+            errorLine(resolver.shown + ": illegal option -- " + option)
+            request.stop = 1
+            return next
+        }
+        var argument = ""
+        if optionTakesArgument(option) {
+            argument = texts.Slice(word, position, text.ByteLen(word))
+            position = text.ByteLen(word)
+        }
+        if optionTakesArgument(option) && argument == "" {
+            if next >= given.Len() {
+                errorLine(resolver.shown + ": option requires an argument -- " +
+                    option)
+                request.stop = 1
+                return next
+            }
+            argument = text.Copy(given.At(next))
+            next += 1
+        }
+        applyOption(&resolver, &request, option, argument)
+    }
+    next
 }
 
 fn applyOption(
@@ -241,6 +252,18 @@ fn resolvConf(shown String, given texts.List) i32 {
         }
         arguments = arguments + texts.Join(request.rest, " ")
     }
+    const handled = resolvQuery(&resolver, request, arguments)
+    if handled >= 0 return handled
+    resolvChange(resolver, request, arguments)
+}
+
+// Runs the operations that only read or prepare state, or returns -1 for
+// the ones that change it.
+fn resolvQuery(
+    &resolver resolverState,
+    request resolvRequest,
+    arguments String
+) i32 {
     const verb = text.Copy(request.operation)
     if verb == "I" return initStateDir(resolver)
     if verb == "D" return makeConfigDirectories(request.rest)
@@ -259,12 +282,22 @@ fn resolvConf(shown String, given texts.List) i32 {
                 request.configurationOnly))
         return 0
     }
-    if verb == "a" || verb == "d" || verb == "C" || verb == "c" {
-        if request.interfaceName == "" {
-            return errorExit("Interface not specified")
-        }
+    - 1
+}
+
+// Adds, deletes or marks an interface's configuration and updates the
+// subscribers, after checking the request.
+fn resolvChange(
+    resolver resolverState,
+    request resolvRequest,
+    arguments String
+) i32 {
+    const verb = text.Copy(request.operation)
+    const changes = verb == "a" || verb == "d" || verb == "C" || verb == "c"
+    if changes && request.interfaceName == "" {
+        return errorExit("Interface not specified")
     }
-    if verb != "a" && verb != "d" && verb != "C" && verb != "c" && verb != "u" {
+    if !changes && verb != "u" {
         if verb != "" && verb != "h" {
             return usageError(resolver, "Unknown option " + verb)
         }

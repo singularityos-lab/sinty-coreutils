@@ -101,14 +101,42 @@ fn isDnsServer(value String) bool {
 // Parses the configuration the way parse_options does; nonzero when it
 // stops wg-quick.
 fn parseWgOptions(&wg wgQuickState, given String) i32 {
+    const located = locateWgConfig(&wg, given)
+    if located != 0 return located
+    const content = fs.ReadTextSync(wg.configFile, 16777216) else {
+        return wgDie(wg, "`" + wg.configFile + "' does not exist")
+    }
+    const lines = texts.Lines(content)
+    var inInterface = false
+    var index = 0
+    while index < lines.Len() {
+        const line = trimBlanks(lines.At(index))
+        index += 1
+        const pair = keyAndValue(line)
+        const key = texts.Lower(pair.At(0))
+        if text.StartsWith(key, "[") {
+            inInterface = key == "[interface]"
+        }
+        if inInterface && wgInterfaceKey(&wg, key, pair.At(1)) {
+            if wg.failed != 0 return wg.failed
+            continue
+        }
+        wg.wgConfig = wg.wgConfig + line + "\n"
+    }
+    0
+}
+
+// Finds the configuration file a name or path stands for and takes the
+// interface name from it.
+fn locateWgConfig(&wg wgQuickState, given String) i32 {
     var file = text.Copy(given)
     if isInterfaceName(file) {
         file = "/etc/wireguard/" + file + ".conf"
     }
     if !pathExists(file) return wgDie(wg, "`" + file + "' does not exist")
     const base = baseName(file)
-    if !text.EndsWith(base, ".conf") || !isInterfaceName(texts.Slice(base, 0,
-            text.ByteLen(base) - 5)) {
+    const stem = texts.Slice(base, 0, text.ByteLen(base) - 5)
+    if !text.EndsWith(base, ".conf") || !isInterfaceName(stem) {
         return wgDie(wg,
             "The config file must be a valid interface name, followed by .conf")
     }
@@ -121,45 +149,29 @@ fn parseWgOptions(&wg wgQuickState, given String) i32 {
     if (permissionBits(resolved) & permissionBits(directory) & 7) != 0 {
         errorLine("Warning: `" + resolved + "' is world accessible")
     }
-    wg.interfaceName = texts.Slice(base, 0, text.ByteLen(base) - 5)
-    const content = fs.ReadTextSync(resolved, 16777216) else {
-        return wgDie(wg, "`" + resolved + "' does not exist")
-    }
-    const lines = texts.Lines(content)
-    var inInterface = false
-    var index = 0
-    while index < lines.Len() {
-        const line = trimBlanks(lines.At(index))
-        index += 1
-        var stripped = text.Copy(line)
-        const hash = texts.Split(line, 35)
-        if hash.Len() > 0 {
-            stripped = text.Copy(hash.At(0))
-        }
-        const pieces = texts.Split(stripped, 61)
-        var key = text.Copy(stripped)
-        var value = text.Copy(stripped)
-        if pieces.Len() > 1 {
-            key = text.Copy(pieces.At(0))
-            value = texts.Slice(stripped, text.ByteLen(pieces.At(0)) + 1,
-                text.ByteLen(stripped))
-        }
-        key = trimBlanks(key)
-        value = trimBlanks(value)
-        if text.StartsWith(key, "[") {
-            inInterface = false
-        }
-        if texts.Lower(key) == "[interface]" {
-            inInterface = true
-        }
-        if inInterface {
-            const handled = wgInterfaceKey(&wg, texts.Lower(key), value)
-            if wg.failed != 0 return wg.failed
-            if handled continue
-        }
-        wg.wgConfig = wg.wgConfig + line + "\n"
-    }
+    wg.interfaceName = text.Copy(stem)
     0
+}
+
+// The key and value of a configuration line, comment removed and both
+// trimmed; a line without = is its own key and value.
+fn keyAndValue(line String) texts.List {
+    var stripped = text.Copy(line)
+    const hash = texts.Split(line, 35)
+    if hash.Len() > 0 {
+        stripped = text.Copy(hash.At(0))
+    }
+    const pieces = texts.Split(stripped, 61)
+    var key = text.Copy(stripped)
+    var value = text.Copy(stripped)
+    if pieces.Len() > 1 {
+        key = text.Copy(pieces.At(0))
+        value = texts.Slice(stripped, text.ByteLen(pieces.At(0)) + 1,
+            text.ByteLen(stripped))
+    }
+    var pair = list(trimBlanks(key))
+    pair.Append(trimBlanks(value))
+    pair
 }
 
 fn wgInterfaceKey(&wg wgQuickState, key String, value String) bool {
@@ -172,23 +184,49 @@ fn wgInterfaceKey(&wg wgQuickState, key String, value String) bool {
         return true
     }
     if key == "dns" {
-        const all = texts.Fields(texts.Replace(value, ",", " "))
-        var index = 0
-        while index < all.Len() {
-            const entry = all.At(index)
-            index += 1
-            if isDnsServer(entry) {
-                wg.dns.Append(text.Copy(entry))
-                continue
-            }
-            wg.dnsSearch.Append(text.Copy(entry))
-        }
+        dnsKey(&wg, value)
         return true
     }
     if key == "table" {
         wg.table = text.Copy(value)
         return true
     }
+    if key == "saveconfig" {
+        saveConfigKey(&wg, value)
+        return true
+    }
+    hookKey(&wg, key, value)
+}
+
+// Sorts DNS entries into servers, which are addresses, and search domains.
+fn dnsKey(&wg wgQuickState, value String) void {
+    const all = texts.Fields(texts.Replace(value, ",", " "))
+    var index = 0
+    while index < all.Len() {
+        const entry = all.At(index)
+        index += 1
+        if isDnsServer(entry) {
+            wg.dns.Append(text.Copy(entry))
+            continue
+        }
+        wg.dnsSearch.Append(text.Copy(entry))
+    }
+}
+
+fn saveConfigKey(&wg wgQuickState, value String) void {
+    const lowered = texts.Lower(value)
+    if lowered == "true" {
+        wg.saveConfig = true
+        return
+    }
+    if lowered == "false" {
+        wg.saveConfig = false
+        return
+    }
+    wg.failed = wgDie(wg, "`" + value + "' is neither true nor false")
+}
+
+fn hookKey(&wg wgQuickState, key String, value String) bool {
     if key == "preup" {
         wg.preUp.Append(text.Copy(value))
         return true
@@ -203,19 +241,6 @@ fn wgInterfaceKey(&wg wgQuickState, key String, value String) bool {
     }
     if key == "postdown" {
         wg.postDown.Append(text.Copy(value))
-        return true
-    }
-    if key == "saveconfig" {
-        const lowered = texts.Lower(value)
-        if lowered == "true" {
-            wg.saveConfig = true
-            return true
-        }
-        if lowered == "false" {
-            wg.saveConfig = false
-            return true
-        }
-        wg.failed = wgDie(wg, "`" + value + "' is neither true nor false")
         return true
     }
     false
