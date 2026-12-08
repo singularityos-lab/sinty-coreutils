@@ -1,0 +1,411 @@
+package coreutils
+
+import linux
+import std.fs
+import std.text
+import texts
+
+// The state of one ssh-copy-id run.
+struct CopyId {
+    Program String
+    Forced bool
+    DryRun bool
+    Sftp bool
+    Trace bool
+    SeenIdentity bool
+    Port String
+    TargetPath String
+    Options texts.List
+    ShownOptions String
+    PublicFile String
+    PrivateFile String
+    FromAgent bool
+    FromFile bool
+    DefaultFile String
+    Host texts.List
+    ShownHost String
+    Scratch String
+    Control String
+    NewIds String
+    Stop i32
+}
+
+fn newCopyId(program String) CopyId {
+    CopyId {
+        Program = text.Copy(program)
+        Forced = false
+        DryRun = false
+        Sftp = false
+        Trace = false
+        SeenIdentity = false
+        Port = ""
+        TargetPath = ".ssh/authorized_keys"
+        Options = texts.NewList()
+        ShownOptions = ""
+        PublicFile = ""
+        PrivateFile = ""
+        FromAgent = false
+        FromFile = false
+        DefaultFile = ""
+        Host = texts.NewList()
+        ShownHost = ""
+        Scratch = ""
+        Control = ""
+        NewIds = ""
+        Stop = -1
+    }
+}
+
+fn copyIdUsage(&copy CopyId) void {
+    errorText("Usage: " + copy.Program +
+        " [-h|-?|-f|-n|-s|-x] [-i [identity_file]] [-t target_path] [-F ssh_config] [[-o ssh_option] ...] [-p port] [user@]hostname\n")
+    errorText("\t-f: force mode -- copy keys without trying to check if they are already installed\n")
+    errorText("\t-n: dry run    -- no keys are actually copied\n")
+    errorText("\t-s: use sftp   -- use sftp instead of executing remote-commands. Can be useful if the remote only allows sftp\n")
+    errorText("\t-x: debug      -- enables -x in this shell, for debugging\n")
+    errorText("\t-h|-?: print this help\n")
+    copy.Stop = 1
+}
+
+fn singleQuoted(value String) String {
+    "'" + texts.Replace(value, "'", "'\\''") + "'"
+}
+
+fn directoryOf(path String) String {
+    var value = text.Copy(path)
+    while text.ByteLen(value) > 1 && text.EndsWith(value, "/") {
+        value = texts.Slice(value, 0, text.ByteLen(value) - 1)
+    }
+    const base = baseName(value)
+    if text.ByteLen(base) == text.ByteLen(value) {
+        if text.StartsWith(value, "/") return "/"
+        return "."
+    }
+    var parent = texts.Slice(value, 0, text.ByteLen(value) - text.ByteLen(base))
+    while text.ByteLen(parent) > 1 && text.EndsWith(parent, "/") {
+        parent = texts.Slice(parent, 0, text.ByteLen(parent) - 1)
+    }
+    parent
+}
+
+// The newest ~/.ssh/id*.pub that is not a certificate, as ls -dt picks it.
+fn defaultPublicFile() String {
+    const directory = variable("HOME") + "/.ssh"
+    const names = entriesOf(directory)
+    var best = ""
+    var newest u64 = 0
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if !text.StartsWith(name, "id") || !text.EndsWith(name, ".pub") || text.EndsWith(name, "-cert.pub") continue
+        const path = directory + "/" + name
+        const modified = fs.Modified(path) else {
+            continue
+        }
+        if best == "" || modified > newest || (modified == newest && bytesAfter(best, path)) {
+            best = text.Copy(path)
+            newest = modified
+        }
+    }
+    best
+}
+
+// Picks the key file to install, as use_id_file does, and checks that it
+// and its private half can be opened.
+fn useIdFile(&copy CopyId, given String) void {
+    if given == "" {
+        errorLine(copy.Program + ": ERROR: no ID file found")
+        copy.Stop = 1
+        return
+    }
+    var publicFile = text.Copy(given)
+    if !text.EndsWith(publicFile, ".pub") {
+        publicFile = publicFile + ".pub"
+    }
+    copy.PublicFile = text.Copy(publicFile)
+    if !copy.Forced {
+        var base = baseName(publicFile)
+        if base != ".pub" && text.EndsWith(base, ".pub") {
+            base = texts.Slice(base, 0, text.ByteLen(base) - 4)
+        }
+        copy.PrivateFile = directoryOf(publicFile) + "/" + base
+    }
+    var files = list(publicFile)
+    if copy.PrivateFile != "" {
+        files.Append(text.Copy(copy.PrivateFile))
+    }
+    var index = 0
+    while index < files.Len() {
+        const file = files.At(index)
+        index += 1
+        const opened = linux.OpenToRead(file)
+        match opened {
+            Ok(descriptor): {
+                linux.CloseDescriptor(descriptor)
+            }
+            Err(why): {
+                var message = shellError(why)
+                if file == copy.PrivateFile {
+                    message = message + "\n\t(to install the contents of '" + publicFile +
+                        "' anyway, look at the -f option)"
+                }
+                errorText("\n" + copy.Program + ": ERROR: failed to open ID file '" + file + "': " + message + "\n")
+                copy.Stop = 1
+                return
+            }
+        }
+    }
+    copy.FromAgent = false
+    copy.FromFile = true
+}
+
+fn optionTakesValue(option String) bool {
+    option == "o" || option == "p" || option == "F" || option == "t"
+}
+
+fn knownFlag(option String) bool {
+    option == "i" || option == "f" || option == "n" || option == "s" || option == "x" || option == "h" ||
+        option == "?" || optionTakesValue(option)
+}
+
+// Whether a word looks like an option, as -[iopFtfnsxh?-] at its start.
+fn looksLikeOption(word String) bool {
+    if text.ByteLen(word) < 2 || !text.StartsWith(word, "-") return false
+    const second = texts.Slice(word, 1, 2)
+    second == "-" || knownFlag(second)
+}
+
+fn applyValue(&copy CopyId, option String, value String) void {
+    if option == "p" {
+        copy.Port = text.Copy(value)
+        return
+    }
+    if option == "t" {
+        copy.TargetPath = text.Copy(value)
+        return
+    }
+    copy.Options.Append("-" + option)
+    copy.Options.Append(text.Copy(value))
+    if copy.ShownOptions != "" {
+        copy.ShownOptions = copy.ShownOptions + " "
+    }
+    copy.ShownOptions = copy.ShownOptions + "-" + option + " " + singleQuoted(value)
+}
+
+fn applyFlag(&copy CopyId, option String) void {
+    if option == "f" {
+        copy.Forced = true
+        return
+    }
+    if option == "n" {
+        copy.DryRun = true
+        return
+    }
+    if option == "s" {
+        copy.Sftp = true
+        return
+    }
+    if option == "x" {
+        copy.Trace = true
+        return
+    }
+    copyIdUsage(&copy)
+}
+
+// Handles -i, whose file argument is optional: the next word is taken
+// only when it does not look like an option, and a last word that looks
+// like a key file is refused as a hostname.
+fn identityOption(&copy CopyId, given texts.List, at i32, last bool) i32 {
+    if copy.SeenIdentity {
+        errorText("\n" + copy.Program + ": ERROR: -i option must not be specified more than once\n\n")
+        copyIdUsage(&copy)
+        return at
+    }
+    copy.SeenIdentity = true
+    var chosen = ""
+    var next = at
+    if last {
+        var following = ""
+        if at + 1 < given.Len() {
+            following = text.Copy(given.At(at + 1))
+        }
+        if at + 2 == given.Len() {
+            if readable(following) && holdsIgnoringCase(contentOrEmpty(following), "ssh") {
+                errorText("\n" + copy.Program + ": ERROR: Missing hostname. Use \"-i -- " + following +
+                    "\" if you really mean to use this as the hostname\n\n")
+                copyIdUsage(&copy)
+                return at
+            }
+        }
+        if at + 2 != given.Len() && !looksLikeOption(following) {
+            chosen = following
+            next = at + 1
+        }
+    }
+    if chosen == "" {
+        chosen = text.Copy(copy.DefaultFile)
+    }
+    useIdFile(&copy, chosen)
+    next
+}
+
+// Reads the options the way the getopts loop does and returns where the
+// operands start.
+fn copyIdOptions(&copy CopyId, given texts.List) i32 {
+    var at = 0
+    while at < given.Len() {
+        const word = given.At(at)
+        if word == "--" return at + 1
+        if !text.StartsWith(word, "-") || word == "-" return at
+        var position u64 = 1
+        var consumed = at + 1
+        while position < text.ByteLen(word) {
+            const option = texts.Slice(word, position, position + 1)
+            position += 1
+            if option == "i" {
+                consumed = identityOption(&copy, given, at, position == text.ByteLen(word)) + 1
+                if copy.Stop >= 0 return at
+                continue
+            }
+            if optionTakesValue(option) {
+                var value = texts.Slice(word, position, text.ByteLen(word))
+                position = text.ByteLen(word)
+                if value == "" {
+                    if at + 1 >= given.Len() {
+                        errorLine(copy.Program + ": option requires an argument -- " + option)
+                        copyIdUsage(&copy)
+                        return at
+                    }
+                    value = text.Copy(given.At(at + 1))
+                    consumed = at + 2
+                }
+                applyValue(&copy, option, value)
+                continue
+            }
+            if !knownFlag(option) {
+                errorLine(copy.Program + ": illegal option -- " + option)
+            }
+            applyFlag(&copy, option)
+            if copy.Stop >= 0 return at
+        }
+        at = consumed
+    }
+    at
+}
+
+// The key or keys to install, as the GET_ID command prints them.
+fn identities(copy CopyId) String {
+    if copy.FromFile return contentOrEmpty(copy.PublicFile)
+    if !copy.FromAgent return ""
+    var scratch = text.Copy(copy.Scratch)
+    if scratch == "" {
+        scratch = scratchDirectoryFallback()
+    }
+    var agent = list("ssh-add")
+    agent.Append("-L")
+    const found = standardOutput(agent, scratch)
+    if copy.Scratch == "" {
+        discard fs.RemoveTree(scratch, 16, 2)
+    }
+    text.Copy(found.Output)
+}
+
+fn scratchDirectoryFallback() String {
+    var directory = variable("TMPDIR")
+    if !text.StartsWith(directory, "/") {
+        directory = "/tmp"
+    }
+    const made = fs.CreateTempDirectory(directory, "ssh-copy-id.") else {
+        return directory
+    }
+    discard linux.ChangeMode(made, 448)
+    made
+}
+
+fn agentHasKeys() bool {
+    if variable("SSH_AUTH_SOCK") == "" return false
+    const quiet = openNull()
+    var agent = list("ssh-add")
+    agent.Append("-L")
+    const code = runStreams(agent, 0, quiet, quiet)
+    closeOpened(quiet)
+    code == 0
+}
+
+fn sshCommand(copy CopyId, extra texts.List) texts.List {
+    var arguments = list("ssh")
+    arguments.Append("-a")
+    arguments.Append("-x")
+    arguments = joined(arguments, extra)
+    joined(arguments, copy.Host)
+}
+
+fn shownSource(copy CopyId) String {
+    if copy.FromFile return "\"" + copy.PublicFile + "\""
+    if copy.FromAgent return "ssh-add -L"
+    ""
+}
+
+// ssh-copy-id: installs public keys in a remote account's
+// authorized_keys.
+fn sshCopyId(shown String, given texts.List) i32 {
+    var copy = newCopyId(shown)
+    copy.DefaultFile = defaultPublicFile()
+    if agentHasKeys() {
+        copy.FromAgent = true
+    }
+    const operands = copyIdOptions(&copy, given)
+    if copy.Stop >= 0 return copy.Stop
+    const rest = given.Len() - operands
+    if rest <= 0 {
+        copyIdUsage(&copy)
+        return copy.Stop
+    }
+    if rest != 1 {
+        errorText(copy.Program + ": ERROR: Too many arguments.  Expecting a target hostname, got: \n\n")
+        copyIdUsage(&copy)
+        return copy.Stop
+    }
+    const userHost = given.At(operands)
+    copy.ShownHost = singleQuoted(userHost)
+    if copy.ShownOptions != "" {
+        copy.ShownHost = copy.ShownOptions + " " + copy.ShownHost
+    }
+    if copy.Port != "" {
+        copy.Host.Append("-p")
+        const port = text.Copy(copy.Port)
+        appendWords(&copy.Host, port)
+    }
+    copy.Host = joined(copy.Host, copy.Options)
+    copy.Host.Append(text.Copy(userHost))
+    if withoutTrailingNewlines(identities(copy)) == "" {
+        if copy.PublicFile == "" {
+            copy.PublicFile = text.Copy(copy.DefaultFile)
+        }
+        if readable(copy.PublicFile) {
+            const chosen = text.Copy(copy.PublicFile)
+            useIdFile(&copy, chosen)
+            if copy.Stop >= 0 return copy.Stop
+        }
+    }
+    errorLine(copy.Program + ": INFO: Source of key(s) to be installed: " + shownSource(copy))
+    if withoutTrailingNewlines(identities(copy)) == "" {
+        errorLine(copy.Program + ": ERROR: No identities found")
+        return 1
+    }
+    const home = variable("HOME")
+    const made = fs.CreateTempDirectory(home + "/.ssh", "ssh-copy-id.") else {
+        errorLine("mktemp: failed to create directory via template '" + home +
+            "/.ssh/ssh-copy-id.XXXXXXXXXX': No such file or directory")
+        errorLine(copy.Program + ": ERROR: failed to create required temporary directory under ~/.ssh (HOME=\"" +
+            home + "\")")
+        return 1
+    }
+    copy.Scratch = text.Copy(made)
+    discard linux.ChangeMode(copy.Scratch, 448)
+    const code = copyIdWork(&copy)
+    closeControl(&copy)
+    discard fs.RemoveTree(copy.Scratch, 4096, 8)
+    code
+}

@@ -1,0 +1,170 @@
+package coreutils
+
+import std.bytes
+import linux
+import std.fs
+import std.text
+import texts
+
+// Runs a program with the given descriptors as its standard streams and
+// waits for it.
+fn runStreams(arguments texts.List, input i32, output i32, error i32) i32 {
+    const path = linux.FindProgram(arguments.At(0))
+    if path == "" {
+        errorLine(arguments.At(0) + ": command not found")
+        return 127
+    }
+    var program = linux.NewProgram(path, vector(arguments))
+    program.Environment = linux.Environment()
+    program.Input = input
+    program.Output = output
+    program.Error = error
+    const started = linux.Start(program) else {
+        errorLine(arguments.At(0) + ": cannot run")
+        return 126
+    }
+    exitCode(started)
+}
+
+fn openNull() i32 {
+    const descriptor = linux.OpenToUpdate("/dev/null") else {
+        return -1
+    }
+    descriptor
+}
+
+fn closeOpened(descriptor i32) void {
+    if descriptor > 2 {
+        linux.CloseDescriptor(descriptor)
+    }
+}
+
+// Runs a program reading a text, with its output and errors written to a
+// file only the owner can read.
+fn runToFile(arguments texts.List, input i32, file String) i32 {
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
+    const descriptor = linux.OpenFile(file, flags, 384) else {
+        errorLine(file + ": cannot write")
+        return 1
+    }
+    const code = runStreams(arguments, input, descriptor, descriptor)
+    linux.CloseDescriptor(descriptor)
+    code
+}
+
+// Runs a program with a text on its standard input, kept in a private file
+// inside a scratch directory.
+fn runWithText(arguments texts.List, input String, scratch String, output i32, error i32) i32 {
+    const file = scratch + "/input"
+    if !writePrivateText(file, input) {
+        errorLine(file + ": cannot write")
+        return 1
+    }
+    const descriptor = linux.OpenToRead(file) else {
+        discard fs.RemoveFile(file)
+        return 1
+    }
+    discard fs.RemoveFile(file)
+    const code = runStreams(arguments, descriptor, output, error)
+    linux.CloseDescriptor(descriptor)
+    code
+}
+
+// What a program prints on its standard output, errors left on the
+// terminal.
+fn standardOutput(arguments texts.List, scratch String) Captured {
+    const file = scratch + "/output"
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
+    const descriptor = linux.OpenFile(file, flags, 384) else {
+        return Captured { Code = 1 Output = "" }
+    }
+    const code = runStreams(arguments, 0, descriptor, 2)
+    linux.CloseDescriptor(descriptor)
+    const content = contentOrEmpty(file)
+    discard fs.RemoveFile(file)
+    Captured { Code = code Output = content }
+}
+
+// The text without its trailing newlines, as command substitution leaves
+// it.
+fn withoutTrailingNewlines(value String) String {
+    var size = text.ByteLen(value)
+    while size > 0 && texts.ByteAt(value, size - 1) == 10 {
+        size -= 1
+    }
+    texts.Slice(value, 0, size)
+}
+
+// The lines a read loop sees: a final line without a newline counts, an
+// empty piece after the last newline does not.
+fn readLines(value String) texts.List {
+    var lines = texts.Split(value, 10)
+    if text.EndsWith(value, "\n") && lines.Len() > 0 {
+        var kept = texts.NewList()
+        var index = 0
+        while index + 1 < lines.Len() {
+            kept.Append(text.Copy(lines.At(index)))
+            index += 1
+        }
+        return kept
+    }
+    if value == "" return texts.NewList()
+    lines
+}
+
+// The number wc -l counts in a text followed by one newline.
+fn lineCount(value String) u64 {
+    var count u64 = 1
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        if texts.ByteAt(value, index) == 10 {
+            count += 1
+        }
+        index += 1
+    }
+    count
+}
+
+// An error described the way a shell prints it, capital first.
+fn shellError(error linux.Error) String {
+    const described = linux.Describe(error)
+    if described == "" return ""
+    upperFirst(texts.Slice(described, 0, 1)) + texts.Slice(described, 1, text.ByteLen(described))
+}
+
+// Whether a text holds a word in any letter case, as grep -i finds it.
+fn holdsIgnoringCase(value String, word String) bool {
+    text.Contains(texts.Lower(value), texts.Lower(word))
+}
+
+fn lastByteIsNewline(path String) bool {
+    const content = contentOrEmpty(path)
+    content == "" || text.EndsWith(content, "\n")
+}
+
+fn appendText(path String, content String) bool {
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.AppendFlag()
+    const descriptor = linux.OpenFile(path, flags, 384) else {
+        return false
+    }
+    const written = linux.WriteAll(descriptor, bytes.FromText(content))
+    linux.CloseDescriptor(descriptor)
+    match written {
+        Ok: true
+        Err(_): false
+    }
+}
+
+fn upperFirst(letter String) String {
+    if text.ByteLen(letter) != 1 return text.Copy(letter)
+    const byte = texts.ByteAt(letter, 0)
+    if byte < 97 || byte > 122 return text.Copy(letter)
+    const capitals = texts.Split("A B C D E F G H I J K L M N O P Q R S T U V W X Y Z", 32)
+    const lowers = texts.Split("a b c d e f g h i j k l m n o p q r s t u v w x y z", 32)
+    var index = 0
+    while index < lowers.Len() {
+        if lowers.At(index) == letter return text.Copy(capitals.At(index))
+        index += 1
+    }
+    text.Copy(letter)
+}

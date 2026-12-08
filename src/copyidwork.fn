@@ -1,0 +1,336 @@
+package coreutils
+
+import std.fs
+import std.text
+import texts
+
+// The software version the remote side announces, read from ssh -v.
+fn remoteVersion(copy CopyId) String {
+    var probe = list("-v")
+    probe.Append("-o")
+    probe.Append("PreferredAuthentications=,")
+    probe.Append("-o")
+    probe.Append("ControlPath=none")
+    const file = copy.Scratch + "/version"
+    discard runToFile(sshCommand(copy, probe), 0, file)
+    const lines = readLines(contentOrEmpty(file))
+    discard fs.RemoveFile(file)
+    var found = texts.NewList()
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        const marker = "remote software version "
+        var rest = text.Copy(line)
+        var seen = false
+        var searching = true
+        while searching {
+            const at = text.Find(rest, marker)
+            match at {
+                Some(position): {
+                    rest = texts.Slice(rest, position + text.ByteLen(marker), text.ByteLen(rest))
+                    seen = true
+                }
+                None: {
+                    searching = false
+                }
+            }
+        }
+        if seen {
+            found.Append(text.Copy(rest))
+        }
+    }
+    texts.Join(found, "\n")
+}
+
+// Logs in with each key and keeps the ones the remote side refuses, as
+// filter_ids does; an unexpected failure ends the list with its output.
+fn filterIds(copy CopyId, success i32) String {
+    const keyFile = copy.Scratch + "/popids_tmp_id"
+    const outputFile = copy.Scratch + "/popids_output"
+    const ids = readLines(identities(copy))
+    var kept = ""
+    var index = 0
+    while index < ids.Len() {
+        const id = ids.At(index)
+        index += 1
+        discard writePrivateText(keyFile, id + "\n")
+        var identity = text.Copy(copy.PrivateFile)
+        if identity == "" {
+            identity = text.Copy(keyFile)
+        }
+        var login = list("-i")
+        login.Append(text.Copy(identity))
+        login.Append("-o")
+        login.Append("ControlPath=none")
+        login.Append("-o")
+        login.Append("LogLevel=INFO")
+        login.Append("-o")
+        login.Append("PreferredAuthentications=publickey")
+        login.Append("-o")
+        login.Append("IdentitiesOnly=yes")
+        var arguments = sshCommand(copy, login)
+        arguments.Append("exit")
+        const quiet = openNull()
+        const code = runToFile(arguments, quiet, outputFile)
+        closeOpened(quiet)
+        const output = contentOrEmpty(outputFile)
+        const installed = code == success || (copy.Sftp && text.Contains(output, "allows sftp connections only"))
+        var addition = ""
+        if !installed && text.Contains(output, "Permission denied") {
+            addition = id + "\n"
+        }
+        if !installed && !text.Contains(output, "Permission denied") {
+            addition = prefixedLines(output, "ERROR: ")
+            index = ids.Len()
+        }
+        kept = kept + addition
+    }
+    kept
+}
+
+// Every line of a text with a prefix, a missing final newline left
+// missing, as sed does.
+fn prefixedLines(value String, prefix String) String {
+    if value == "" return ""
+    const lines = readLines(value)
+    var result = ""
+    var index = 0
+    while index < lines.Len() {
+        result = result + prefix + lines.At(index)
+        index += 1
+        if index < lines.Len() || text.EndsWith(value, "\n") {
+            result = result + "\n"
+        }
+    }
+    result
+}
+
+// Works out which keys still need installing, as populate_new_ids does;
+// sets Stop when there is nothing to do or it went wrong.
+fn populateNewIds(&copy CopyId, success i32) void {
+    if copy.Forced {
+        copy.NewIds = withoutTrailingNewlines(identities(copy))
+        return
+    }
+    errorLine(copy.Program +
+        ": INFO: attempting to log in with the new key(s), to filter out any that are already installed")
+    copy.NewIds = withoutTrailingNewlines(filterIds(copy, success))
+    if text.StartsWith(copy.NewIds, "ERROR: ") {
+        errorText("\n" + copy.Program + ": " + copy.NewIds + "\n\n")
+        copy.Stop = 1
+        return
+    }
+    if copy.NewIds == "" {
+        errorText("\n" + copy.Program +
+            ": WARNING: All keys were skipped because they already exist on the remote system.\n")
+        errorText("\t\t(if you think this is a mistake, you may want to use -f option)\n\n")
+        copy.Stop = 0
+        return
+    }
+    errorLine(copy.Program + ": INFO: " + decimalText(lineCount(copy.NewIds)) +
+        " key(s) remain to be installed -- if you are prompted now it is to install the new keys")
+}
+
+// The remote command that appends the keys arriving on its standard
+// input, all on one line as tr -s leaves it.
+fn installKeysCommand(copy CopyId) String {
+    var trace = ""
+    if copy.Trace {
+        trace = "set -x;"
+    }
+    var lines = list(trace)
+    lines.Append("cd;")
+    lines.Append("umask 077;")
+    lines.Append("AUTH_KEY_FILE=\"" + copy.TargetPath + "\";")
+    lines.Append("[ -f /etc/openwrt_release ] &&")
+    lines.Append("{ [ \"$LOGNAME\" = \"root\" ] || [ \"$(id -u)\" = \"0\" ]; } &&")
+    lines.Append("AUTH_KEY_FILE=/etc/dropbear/authorized_keys;")
+    lines.Append("[ \"`uname -s`\" = \"Haiku\" ] &&")
+    lines.Append("AUTH_KEY_FILE=config/settings/ssh/authorized_keys;")
+    lines.Append("AUTH_KEY_DIR=`dirname \"${AUTH_KEY_FILE}\"`;")
+    lines.Append("mkdir -p \"${AUTH_KEY_DIR}\" &&")
+    lines.Append("{ [ -z \"`tail -1c \"${AUTH_KEY_FILE}\" 2>/dev/null`\" ] ||")
+    lines.Append("echo >> \"${AUTH_KEY_FILE}\" || exit 1; } &&")
+    lines.Append("cat >> \"${AUTH_KEY_FILE}\" || exit 1;")
+    lines.Append("if type restorecon >/dev/null 2>&1; then")
+    lines.Append("restorecon -F \"${AUTH_KEY_DIR}\" \"${AUTH_KEY_FILE}\";")
+    lines.Append("fi")
+    const joinedLines = texts.Join(lines, "\n") + "\n"
+    "exec sh -c '" + squeezedBlanks(joinedLines) + "'"
+}
+
+// Turns tabs and newlines into spaces and squeezes runs of spaces.
+fn squeezedBlanks(value String) String {
+    var result = ""
+    var previousSpace = false
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        const byte = texts.ByteAt(value, index)
+        index += 1
+        if byte == 9 || byte == 10 || byte == 32 {
+            if !previousSpace {
+                result = result + " "
+            }
+            previousSpace = true
+            continue
+        }
+        previousSpace = false
+        result = result + texts.Slice(value, index - 1, index)
+    }
+    result
+}
+
+fn sftpBatch(copy CopyId, batch String) i32 {
+    var arguments = list("sftp")
+    arguments.Append("-b")
+    arguments.Append("-")
+    arguments.Append("-o")
+    arguments.Append("ControlPath='" + copy.Control + "'")
+    arguments.Append("ignored")
+    runWithText(arguments, batch, copy.Scratch, 1, 2)
+}
+
+// Installs the keys over a shared sftp connection, for accounts that
+// cannot run commands.
+fn installViaSftp(&copy CopyId, keys String) i32 {
+    const authKeyFile = text.Copy(copy.TargetPath)
+    const authKeyDir = directoryOf(authKeyFile)
+    const local = copy.Scratch + "/authorized_keys"
+    copy.Control = copy.Scratch + "/master-conn"
+    var master = list("-f")
+    master.Append("-N")
+    master.Append("-M")
+    master.Append("-S")
+    master.Append(text.Copy(copy.Control))
+    const quiet = openNull()
+    discard runStreams(sshCommand(copy, master), quiet, 1, 2)
+    closeOpened(quiet)
+    if sftpBatch(copy, "-get \"" + authKeyFile + "\" \"" + local + "\"\n") != 0 return 1
+    if pathExists(local) && !lastByteIsNewline(local) {
+        discard appendText(local, "\n")
+    }
+    discard appendText(local, keys)
+    var batch = "-mkdir \"" + authKeyDir + "\"\n"
+    batch = batch + "chmod 700 \"" + authKeyDir + "\"\n"
+    batch = batch + "put \"" + local + "\" \"" + authKeyFile + "\"\n"
+    batch = batch + "chmod 600 \"" + authKeyFile + "\"\n"
+    if sftpBatch(copy, batch) != 0 return 1
+    closeControl(&copy)
+    0
+}
+
+// Ends the shared sftp connection, once.
+fn closeControl(&copy CopyId) void {
+    if copy.Control == "" return
+    var stop = list("ssh")
+    stop.Append("-a")
+    stop.Append("-x")
+    stop.Append("-S")
+    stop.Append(text.Copy(copy.Control))
+    stop.Append("-O")
+    stop.Append("exit")
+    stop.Append("ignored")
+    const quiet = openNull()
+    discard runStreams(stop, 0, quiet, quiet)
+    closeOpened(quiet)
+    copy.Control = ""
+}
+
+// NetScreen devices take DSA keys one at a time through their own CLI.
+fn installNetScreen(&copy CopyId) i32 {
+    populateNewIds(&copy, 1)
+    if copy.Stop >= 0 return copy.Stop
+    var keys = texts.NewList()
+    const lines = readLines(copy.NewIds)
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        const fields = texts.Split(line, 32)
+        if fields.Len() < 2 {
+            appendWords(&keys, line)
+            continue
+        }
+        appendWords(&keys, fields.At(1))
+    }
+    var added = 0
+    var number = 0
+    index = 0
+    while index < keys.Len() {
+        const key = keys.At(index)
+        index += 1
+        number += 1
+        if !text.Contains(key, "ssh-dss") {
+            errorLine(copy.Program + ": WARNING: Non-dsa key (#" + indexText(number) +
+                ") skipped (NetScreen only supports DSA keys)")
+            continue
+        }
+        var code = 0
+        if !copy.DryRun {
+            var session = list("-T")
+            const quiet = openNull()
+            code = runWithText(sshCommand(copy, session), "set ssh pka-dsa key " + key + "\nsave\nexit\n",
+                copy.Scratch, quiet, quiet)
+            closeOpened(quiet)
+        }
+        if code == 255 {
+            errorLine(copy.Program + ": ERROR: installation of key #" + indexText(number) +
+                " failed (please report a bug describing what caused this, so that we can make this message useful)")
+            continue
+        }
+        added += 1
+    }
+    if added == 0 return 1
+    copyIdReport(copy, indexText(added))
+    0
+}
+
+fn copyIdReport(copy CopyId, added String) void {
+    if copy.DryRun {
+        outText("=-=-=-=-=-=-=-=\nWould have added the following key(s):\n\n" + copy.NewIds +
+            "\n=-=-=-=-=-=-=-=\n")
+        return
+    }
+    var tool = "ssh"
+    var portOption = "p"
+    if copy.Sftp {
+        tool = "sftp"
+        portOption = "P"
+    }
+    var hint = tool + " "
+    if copy.SeenIdentity {
+        hint = hint + "-i"
+        if copy.PrivateFile != "" {
+            hint = hint + " " + copy.PrivateFile
+        }
+        hint = hint + " "
+    }
+    if copy.Port != "" {
+        hint = hint + "-" + portOption + " " + copy.Port + " "
+    }
+    hint = hint + copy.ShownHost
+    outText("\nNumber of key(s) added: " + added + "\n\nNow try logging into the machine, with: \"" + hint +
+        "\"\nand check to make sure that only the key(s) you wanted were added.\n\n")
+}
+
+fn copyIdWork(&copy CopyId) i32 {
+    if text.StartsWith(remoteVersion(copy), "NetScreen") return installNetScreen(&copy)
+    populateNewIds(&copy, 0)
+    if copy.Stop >= 0 return copy.Stop
+    if !copy.DryRun {
+        const keys = copy.NewIds + "\n"
+        var code = 0
+        if copy.Sftp {
+            code = installViaSftp(&copy, keys)
+        }
+        if !copy.Sftp {
+            var remote = sshCommand(copy, texts.NewList())
+            remote.Append(installKeysCommand(copy))
+            code = runWithText(remote, keys, copy.Scratch, 1, 2)
+        }
+        if code != 0 return 1
+    }
+    copyIdReport(copy, decimalText(lineCount(copy.NewIds)))
+    0
+}

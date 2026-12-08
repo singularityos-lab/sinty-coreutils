@@ -15,6 +15,14 @@ fn errorLine(line String) void {
     discard io.WriteStderrText(line + "\n")
 }
 
+fn outText(value String) void {
+    discard io.WriteStdoutText(value)
+}
+
+fn errorText(value String) void {
+    discard io.WriteStderrText(value)
+}
+
 fn list(first String) texts.List {
     var made = texts.NewList()
     made.Append(text.Copy(first))
