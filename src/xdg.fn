@@ -55,6 +55,6 @@ fn xdgUserDir(given texts.List) i32 {
             value = home() + "/Desktop"
         }
     }
-    out(value)
+    out(texts.Join(splitAndExpand(value), " "))
     0
 }
