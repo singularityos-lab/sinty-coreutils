@@ -94,28 +94,18 @@ fn hexField(value String, width u64) String {
 }
 
 fn classDecode(class String) String {
-    if class == "00" return ">ifc "
-    if class == "01" return "audio"
-    if class == "02" return "commc"
-    if class == "03" return "HID  "
-    if class == "05" return "PID  "
-    if class == "06" return "still"
-    if class == "07" return "print"
-    if class == "08" return "stor."
-    if class == "09" return "hub  "
-    if class == "0a" return "data "
-    if class == "0b" return "scard"
-    if class == "0d" return "c-sec"
-    if class == "0e" return "video"
-    if class == "0f" return "perhc"
-    if class == "10" return "av   "
-    if class == "11" return "blbrd"
-    if class == "12" return "bridg"
-    if class == "dc" return "diagd"
-    if class == "e0" return "wlcon"
-    if class == "ef" return "misc "
-    if class == "fe" return "app. "
-    if class == "ff" return "vend."
+    const table = texts.Split("00=>ifc |01=audio|02=commc|03=HID  |05=PID  |" +
+        "06=still|07=print|08=stor.|09=hub  |0a=data |0b=scard|0d=c-sec|" +
+        "0e=video|0f=perhc|10=av   |11=blbrd|12=bridg|dc=diagd|e0=wlcon|" +
+        "ef=misc |fe=app. |ff=vend.", 124)
+    var index = 0
+    while index < table.Len() {
+        const entry = table.At(index)
+        index += 1
+        if texts.Slice(entry, 0, 3) == class + "=" {
+            return texts.Slice(entry, 3, text.ByteLen(entry))
+        }
+    }
     ""
 }
 

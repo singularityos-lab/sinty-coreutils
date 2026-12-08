@@ -31,25 +31,8 @@ fn assignedValue(line String, start u64) String {
     while at < size {
         const byte = texts.ByteAt(line, at)
         if byte == 32 || byte == 9 break
-        if byte == 39 {
-            at += 1
-            while at < size && texts.ByteAt(line, at) != 39 {
-                put(&builder, texts.Slice(line, at, at + 1))
-                at += 1
-            }
-            at += 1
-            continue
-        }
-        if byte == 34 {
-            at += 1
-            while at < size && texts.ByteAt(line, at) != 34 {
-                if texts.ByteAt(line, at) == 92 && at + 1 < size {
-                    at += 1
-                }
-                put(&builder, texts.Slice(line, at, at + 1))
-                at += 1
-            }
-            at += 1
+        if byte == 39 || byte == 34 {
+            at = quotedPart(&builder, line, at + 1, byte)
             continue
         }
         if byte == 92 && at + 1 < size {
@@ -62,6 +45,21 @@ fn assignedValue(line String, start u64) String {
         return ""
     }
     value
+}
+
+// Copies a quoted part up to its closing quote and returns the position
+// after it; inside double quotes a backslash keeps the next byte.
+fn quotedPart(&builder text.Builder, line String, start u64, quote u64) u64 {
+    const size = text.ByteLen(line)
+    var at = start
+    while at < size && texts.ByteAt(line, at) != quote {
+        if quote == 34 && texts.ByteAt(line, at) == 92 && at + 1 < size {
+            at += 1
+        }
+        put(&builder, texts.Slice(line, at, at + 1))
+        at += 1
+    }
+    at + 1
 }
 
 fn readSettings(path String) shellSettings {

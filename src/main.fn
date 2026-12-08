@@ -25,18 +25,32 @@ fn arguments(all [String], from usize) texts.List {
 fn dispatch(name String, shown String, given texts.List) i32 {
     const compressed = compressedTool(name, shown, given)
     if compressed >= 0 return compressed
+    const desktop = desktopTool(name, given)
+    if desktop >= 0 return desktop
+    const network = networkTool(name, shown, given)
+    if network >= 0 return network
+    errorLine("foundation-coreutils: " + name + ": no such tool")
+    127
+}
+
+// Runs a desktop or device tool, or returns -1 when the name is another.
+fn desktopTool(name String, given texts.List) i32 {
     if name == "feed-pager" return feedPager(given)
     if name == "xdg-user-dir" return xdgUserDir(given)
     if name == "gamemoderun" return gameModeRun(given)
     if name == "gamemodelist" return gameModeList()
     if name == "mangohud" return mangoHud(name, given)
     if name == "usb-devices" return usbDevices()
+    - 1
+}
+
+// Runs a network tool, or returns -1 when the name is another.
+fn networkTool(name String, shown String, given texts.List) i32 {
     if name == "resolvconf" return resolvConf(shown, given)
     if name == "wg-quick" return wgQuick(shown, given)
     if name == "ssh-copy-id" return sshCopyId(shown, given)
     if name == "wcurl" return wcurl(shown, given)
-    errorLine("foundation-coreutils: " + name + ": no such tool")
-    127
+    - 1
 }
 
 fn main(all [String]) i32 {

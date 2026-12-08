@@ -153,39 +153,31 @@ fn mangoHud(name String, given texts.List) i32 {
         out("v0.8.4")
         return 0
     }
-    var program = texts.NewList()
-    var index = 0
+    var program = cloned(given)
     if given.At(0) == "--dlsym" {
-        index = 1
+        program = tail(given)
     }
-    while index < given.Len() {
-        program.Append(text.Copy(given.At(index)))
-        index += 1
-    }
-    const commandLine = texts.Join(program, " ")
-    var disable = false
-    var excluded = list("cs2.sh")
-    excluded.Append("RiseOfTheTombRaider.sh")
-    index = 0
-    while index < excluded.Len() {
-        if holdsPattern(commandLine, excluded.At(index)) {
-            disable = true
-        }
-        index += 1
-    }
-    if disable {
+    if preloadRefused(texts.Join(program, " ")) {
         return replaceWith("env", joined(list("MANGOHUD=1"), program),
             texts.NewList())
     }
-    const library = "/usr/$LIB/mangohud/libMangoHud_shim.so"
-    var preload = variable("LD_PRELOAD")
-    if !text.Contains(":" + preload + ":", ":" + library + ":") {
-        if preload != "" {
-            preload = preload + ":"
-        }
-        preload = preload + library
-    }
     var all = list("MANGOHUD=1")
-    all.Append("LD_PRELOAD=" + preload)
+    all.Append("LD_PRELOAD=" + withMangoHud(variable("LD_PRELOAD")))
     replaceWith("env", joined(all, program), texts.NewList())
+}
+
+// Whether a command line runs a game known to break with the preload.
+fn preloadRefused(commandLine String) bool {
+    holdsPattern(commandLine, "cs2.sh") ||
+        holdsPattern(commandLine, "RiseOfTheTombRaider.sh")
+}
+
+// LD_PRELOAD with the MangoHud shim added once at its end.
+fn withMangoHud(current String) String {
+    const library = "/usr/$LIB/mangohud/libMangoHud_shim.so"
+    if text.Contains(":" + current + ":", ":" + library + ":") {
+        return text.Copy(current)
+    }
+    if current == "" return text.Copy(library)
+    current + ":" + library
 }

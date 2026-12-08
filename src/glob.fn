@@ -16,48 +16,52 @@ fn globFrom(pattern String, at u64, value String, position u64) bool {
     var p = at
     var v = position
     while p < size {
-        const byte = texts.ByteAt(pattern, p)
-        if byte == 42 {
-            var rest = p + 1
-            while rest < size && texts.ByteAt(pattern, rest) == 42 {
-                rest += 1
-            }
-            if rest == size return true
-            var start = v
-            while start <= length {
-                if globFrom(pattern, rest, value, start) return true
-                start += 1
-            }
-            return false
+        if texts.ByteAt(pattern, p) == 42 {
+            return starFrom(pattern, p, value, v)
         }
         if v >= length return false
-        if byte == 63 {
-            p += 1
-            v += 1
-            continue
-        }
-        if byte == 91 {
-            const close = bracketEnd(pattern, p)
-            if close > p {
-                if !bracketMatches(pattern, p + 1, close, texts.ByteAt(value,
-                        v)) {
-                    return false
-                }
-                p = close + 1
-                v += 1
-                continue
-            }
-        }
-        var literal = byte
-        if byte == 92 && p + 1 < size {
-            p += 1
-            literal = texts.ByteAt(pattern, p)
-        }
-        if literal != texts.ByteAt(value, v) return false
-        p += 1
+        const next = elementMatch(pattern, p, texts.ByteAt(value, v))
+        if next == 0 return false
+        p = next
         v += 1
     }
     v == length
+}
+
+// Matches a run of stars against every possible length of the value.
+fn starFrom(pattern String, star u64, value String, position u64) bool {
+    const size = text.ByteLen(pattern)
+    var rest = star + 1
+    while rest < size && texts.ByteAt(pattern, rest) == 42 {
+        rest += 1
+    }
+    if rest == size return true
+    var start = position
+    while start <= text.ByteLen(value) {
+        if globFrom(pattern, rest, value, start) return true
+        start += 1
+    }
+    false
+}
+
+// Matches one pattern element, a ?, a bracket expression or a literal,
+// against a byte: the position after the element, or 0 when it fails.
+fn elementMatch(pattern String, at u64, byte u64) u64 {
+    const first = texts.ByteAt(pattern, at)
+    if first == 63 return at + 1
+    if first == 91 {
+        const close = bracketEnd(pattern, at)
+        if close > at {
+            if bracketMatches(pattern, at + 1, close, byte) return close + 1
+            return 0
+        }
+    }
+    var p = at
+    if first == 92 && p + 1 < text.ByteLen(pattern) {
+        p += 1
+    }
+    if texts.ByteAt(pattern, p) != byte return 0
+    p + 1
 }
 
 // Where a bracket expression starting at an opening [ ends, or the
@@ -140,40 +144,54 @@ fn expandPathname(word String) texts.List {
     var paths = list("")
     var index = 0
     while index < parts.Len() {
-        const part = parts.At(index)
-        const first = index == 0
+        paths = expandPart(paths, parts.At(index), index == 0)
         index += 1
-        var next = texts.NewList()
-        var at = 0
-        while at < paths.Len() {
-            const prefix = paths.At(at)
-            at += 1
-            var joint = prefix + "/"
-            if first {
-                joint = ""
-            }
-            if !isPattern(part) {
-                next.Append(joint + part)
-                continue
-            }
-            var directory = prefix
-            if first {
-                directory = "."
-            }
-            if directory == "" {
-                directory = "/"
-            }
-            const matches = expandIn(entriesOf(directory), part)
-            var m = 0
-            while m < matches.Len() {
-                const name = matches.At(m)
-                m += 1
-                if name == part && !globMatch(part, name) continue
-                next.Append(joint + name)
-            }
-        }
-        paths = next
     }
+    const found = existingPaths(paths)
+    if found.Len() == 0 return list(word)
+    found.Sorted()
+}
+
+// Extends each path by one slash separated part, matched against the
+// directory the path names when the part is a pattern.
+fn expandPart(paths texts.List, part String, first bool) texts.List {
+    var next = texts.NewList()
+    var at = 0
+    while at < paths.Len() {
+        const prefix = paths.At(at)
+        at += 1
+        var joint = prefix + "/"
+        var directory = text.Copy(prefix)
+        if first {
+            joint = ""
+            directory = "."
+        }
+        if !isPattern(part) {
+            next.Append(joint + part)
+            continue
+        }
+        if directory == "" {
+            directory = "/"
+        }
+        next = joined(next, matchingNames(directory, part, joint))
+    }
+    next
+}
+
+fn matchingNames(directory String, part String, joint String) texts.List {
+    var found = texts.NewList()
+    const matches = expandIn(entriesOf(directory), part)
+    var m = 0
+    while m < matches.Len() {
+        const name = matches.At(m)
+        m += 1
+        if name == part && !globMatch(part, name) continue
+        found.Append(joint + name)
+    }
+    found
+}
+
+fn existingPaths(paths texts.List) texts.List {
     var found = texts.NewList()
     var p = 0
     while p < paths.Len() {
@@ -183,8 +201,7 @@ fn expandPathname(word String) texts.List {
             found.Append(text.Copy(path))
         }
     }
-    if found.Len() == 0 return list(word)
-    found.Sorted()
+    found
 }
 
 fn symlinkOrExists(path String) bool {

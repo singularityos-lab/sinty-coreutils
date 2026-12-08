@@ -13,6 +13,7 @@ struct wcurlSettings {
     userOutput bool
     dryRun bool
     decode bool
+    stop i32
 }
 
 fn isHexDigit(byte u64, digits String) bool {
@@ -153,66 +154,60 @@ fn wcurlRun(settings wcurlSettings) i32 {
     const version = curlVersion()
     const major = versionNumber(version.At(0))
     const minor = versionNumber(version.At(1))
-    var noClobber = ""
-    var parallel = ""
-    if major >= 8 {
-        noClobber = "--no-clobber"
-        parallel = "--parallel --parallel-max-host 5"
-        if major == 8 && minor >= 0 && minor < 16 {
-            parallel = "--parallel"
-        }
-    }
-    if major == 7 {
-        if minor >= 83 {
-            noClobber = "--no-clobber"
-        }
-        if minor >= 66 {
-            parallel = "--parallel"
-        }
-    }
     const urls = splitAndExpand(settings.urls)
-    if urls.Len() < 2 {
-        parallel = ""
-    }
     var arguments = list("curl")
-    appendWords(&arguments, parallel)
-    var next = ""
+    if urls.Len() >= 2 {
+        appendWords(&arguments, parallelOption(major, minor))
+    }
+    var noClobber = ""
+    if major >= 8 || (major == 7 && minor >= 83) {
+        noClobber = "--no-clobber"
+    }
     var index = 0
     while index < urls.Len() {
-        const url = urls.At(index)
-        index += 1
-        var output = text.Copy(settings.outputPath)
-        if !settings.userOutput {
-            output = urlFilename(url, settings.decode)
-            if output == "" {
-                output = "index.html"
-            }
+        if index > 0 {
+            arguments.Append("--next")
         }
-        appendWords(&arguments, next)
         appendWords(&arguments,
             "--fail --globoff --location --proto-default https " +
             "--remote-time --retry 5")
         appendWords(&arguments, noClobber)
         arguments.Append("--output")
-        arguments.Append(text.Copy(output))
+        arguments.Append(outputFor(settings, urls.At(index)))
         arguments = joined(arguments, splitAndExpand(settings.curlOptions))
-        arguments.Append(text.Copy(url))
-        next = "--next"
+        arguments.Append(text.Copy(urls.At(index)))
+        index += 1
     }
-    if settings.dryRun {
-        var line = 0
-        while line < arguments.Len() {
-            out(arguments.At(line))
-            line += 1
-        }
-        return 0
+    if !settings.dryRun {
+        return replaceWith("curl", tail(arguments), texts.NewList())
     }
-    replaceWith("curl", tail(arguments), texts.NewList())
+    var line = 0
+    while line < arguments.Len() {
+        out(arguments.At(line))
+        line += 1
+    }
+    0
 }
 
-fn wcurlMissing(settings wcurlSettings) i32 {
+// How curl of this version downloads several URLs at once.
+fn parallelOption(major i64, minor i64) String {
+    if major == 8 && minor >= 0 && minor < 16 return "--parallel"
+    if major >= 8 return "--parallel --parallel-max-host 5"
+    if major == 7 && minor >= 66 return "--parallel"
+    ""
+}
+
+// The file a URL is saved to: the one asked for, or its own name.
+fn outputFor(settings wcurlSettings, url String) String {
+    if settings.userOutput return text.Copy(settings.outputPath)
+    const named = urlFilename(url, settings.decode)
+    if named == "" return "index.html"
+    named
+}
+
+fn wcurlMissing(&settings wcurlSettings) void {
     errorLine(settings.name + ": 1: parameter not set")
-    2
+    settings.stop = 2
 }
 
 // wcurl: downloads URLs with curl under the names they carry.
@@ -225,77 +220,103 @@ fn wcurl(shown String, given texts.List) i32 {
         userOutput = false
         dryRun = false
         decode = true
+        stop = -1
     }
     var index = 0
-    while index < given.Len() && given.At(index) != "" {
-        const word = given.At(index)
-        index += 1
-        if text.StartsWith(word, "--curl-options=") {
-            settings.curlOptions = settings.curlOptions + " " +
-                withoutTrailingNewlines(texts.Slice(word, 15,
-                    text.ByteLen(word)))
-            continue
-        }
-        if word == "--curl-options" {
-            if index >= given.Len() return wcurlMissing(settings)
-            settings.curlOptions = settings.curlOptions + " " + given.At(index)
-            index += 1
-            continue
-        }
-        if word == "--dry-run" {
-            settings.dryRun = true
-            continue
-        }
-        if text.StartsWith(word, "--output=") {
-            settings.userOutput = true
-            settings.outputPath = withoutTrailingNewlines(texts.Slice(word, 9,
-                    text.ByteLen(word)))
-            continue
-        }
-        if word == "-o" || word == "-O" || word == "--output" {
-            if index >= given.Len() return wcurlMissing(settings)
-            settings.userOutput = true
-            settings.outputPath = text.Copy(given.At(index))
-            index += 1
-            continue
-        }
-        if text.StartsWith(word, "-o") || text.StartsWith(word, "-O") {
-            settings.userOutput = true
-            settings.outputPath = withoutTrailingNewlines(texts.Slice(word, 2,
-                    text.ByteLen(word)))
-            continue
-        }
-        if word == "--no-decode-filename" {
-            settings.decode = false
-            continue
-        }
-        if word == "-h" || word == "--help" {
-            wcurlUsage(settings.name)
-            return 0
-        }
-        if word == "-V" || word == "--version" {
-            out("2026.01.05")
-            return 0
-        }
-        if word == "--" {
-            while index < given.Len() {
-                settings.urls = settings.urls + " " +
-                    encodedUrl(given.At(index))
-                index += 1
-            }
-            continue
-        }
-        if text.StartsWith(word, "-") {
-            errorLine("Unknown option: '" + word + "'.")
-            return 1
-        }
-        settings.urls = settings.urls + " " + encodedUrl(word)
+    while index < given.Len() && given.At(index) != "" && settings.stop < 0 {
+        index = wcurlWord(&settings, given, index)
     }
+    if settings.stop >= 0 return settings.stop
     if settings.urls == "" {
         errorLine("You must provide at least one URL to download.")
         return 1
     }
     wcurlRun(settings)
+}
+
+// Reads one argument and returns where the next one starts.
+fn wcurlWord(&settings wcurlSettings, given texts.List, index i32) i32 {
+    const word = given.At(index)
+    if takesValue(word) return wcurlValue(&settings, given, index)
+    if wcurlFlag(&settings, word) return index + 1
+    if word == "--" {
+        var rest = index + 1
+        while rest < given.Len() {
+            settings.urls = settings.urls + " " + encodedUrl(given.At(rest))
+            rest += 1
+        }
+        return rest
+    }
+    if text.StartsWith(word, "-") {
+        errorLine("Unknown option: '" + word + "'.")
+        settings.stop = 1
+        return index + 1
+    }
+    settings.urls = settings.urls + " " + encodedUrl(word)
+    index + 1
+}
+
+fn takesValue(word String) bool {
+    word == "--curl-options" || text.StartsWith(word, "--curl-options=") ||
+        word == "--output" || text.StartsWith(word, "--output=") ||
+        text.StartsWith(word, "-o") || text.StartsWith(word, "-O")
+}
+
+// Reads an option with a value, given in the same word after = or after
+// -o, or in the next word.
+fn wcurlValue(&settings wcurlSettings, given texts.List, index i32) i32 {
+    const word = given.At(index)
+    var name = "--output"
+    if text.StartsWith(word, "--curl-options") {
+        name = "--curl-options"
+    }
+    if word == name || word == "-o" || word == "-O" {
+        if index + 1 >= given.Len() {
+            wcurlMissing(&settings)
+            return index + 1
+        }
+        applyWcurlValue(&settings, name, given.At(index + 1))
+        return index + 2
+    }
+    var start = text.ByteLen(name) + 1
+    if !text.StartsWith(word, "--") {
+        start = 2
+    }
+    const inline = texts.Slice(word, start, text.ByteLen(word))
+    applyWcurlValue(&settings, name, withoutTrailingNewlines(inline))
+    index + 1
+}
+
+fn applyWcurlValue(&settings wcurlSettings, name String, value String) void {
+    if name == "--curl-options" {
+        settings.curlOptions = settings.curlOptions + " " + value
+        return
+    }
+    settings.userOutput = true
+    settings.outputPath = text.Copy(value)
+}
+
+// Handles an option without a value; false when the word is not one.
+fn wcurlFlag(&settings wcurlSettings, word String) bool {
+    if word == "--dry-run" {
+        settings.dryRun = true
+        return true
+    }
+    if word == "--no-decode-filename" {
+        settings.decode = false
+        return true
+    }
+    if word == "-h" || word == "--help" {
+        wcurlUsage(settings.name)
+        settings.stop = 0
+        return true
+    }
+    if word == "-V" || word == "--version" {
+        out("2026.01.05")
+        settings.stop = 0
+        return true
+    }
+    false
 }
 
 // Adds a byte to the decoded name. The builder holds as many bytes as the

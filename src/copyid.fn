@@ -273,42 +273,60 @@ fn copyIdOptions(&copy copyIdState, given texts.List) i32 {
         const word = given.At(at)
         if word == "--" return at + 1
         if !text.StartsWith(word, "-") || word == "-" return at
-        var position u64 = 1
-        var consumed = at + 1
-        while position < text.ByteLen(word) {
-            const option = texts.Slice(word, position, position + 1)
-            position += 1
-            if option == "i" {
-                consumed = identityOption(&copy, given, at,
-                    position == text.ByteLen(word)) + 1
-                if copy.stop >= 0 return at
-                continue
-            }
-            if optionTakesValue(option) {
-                var value = texts.Slice(word, position, text.ByteLen(word))
-                position = text.ByteLen(word)
-                if value == "" {
-                    if at + 1 >= given.Len() {
-                        errorLine(copy.program +
-                            ": option requires an argument -- " + option)
-                        copyIdUsage(&copy)
-                        return at
-                    }
-                    value = text.Copy(given.At(at + 1))
-                    consumed = at + 2
-                }
-                applyValue(&copy, option, value)
-                continue
-            }
-            if !knownFlag(option) {
-                errorLine(copy.program + ": illegal option -- " + option)
-            }
-            applyFlag(&copy, option)
-            if copy.stop >= 0 return at
-        }
+        const consumed = copyIdCluster(&copy, given, at)
+        if copy.stop >= 0 return at
         at = consumed
     }
     at
+}
+
+// Reads the options clustered in one word and returns where the next word
+// starts.
+fn copyIdCluster(&copy copyIdState, given texts.List, at i32) i32 {
+    const word = given.At(at)
+    var position u64 = 1
+    var consumed = at + 1
+    while position < text.ByteLen(word) && copy.stop < 0 {
+        const option = texts.Slice(word, position, position + 1)
+        position += 1
+        if option == "i" {
+            const last = position == text.ByteLen(word)
+            consumed = identityOption(&copy, given, at, last) + 1
+            continue
+        }
+        if optionTakesValue(option) {
+            const inline = texts.Slice(word, position, text.ByteLen(word))
+            position = text.ByteLen(word)
+            consumed = optionValue(&copy, given, at, option, inline)
+            continue
+        }
+        if !knownFlag(option) {
+            errorLine(copy.program + ": illegal option -- " + option)
+        }
+        applyFlag(&copy, option)
+    }
+    consumed
+}
+
+// Takes an option's value from the rest of its word or from the next word.
+fn optionValue(
+    &copy copyIdState,
+    given texts.List,
+    at i32,
+    option String,
+    inline String
+) i32 {
+    if inline != "" {
+        applyValue(&copy, option, inline)
+        return at + 1
+    }
+    if at + 1 >= given.Len() {
+        errorLine(copy.program + ": option requires an argument -- " + option)
+        copyIdUsage(&copy)
+        return at + 1
+    }
+    applyValue(&copy, option, given.At(at + 1))
+    at + 2
 }
 
 // The key or keys to install, as the GET_ID command prints them.
@@ -376,17 +394,43 @@ fn sshCopyId(shown String, given texts.List) i32 {
     }
     const operands = copyIdOptions(&copy, given)
     if copy.stop >= 0 return copy.stop
+    copyIdTarget(&copy, given, operands)
+    if copy.stop >= 0 return copy.stop
+    chooseIdentities(&copy)
+    if copy.stop >= 0 return copy.stop
+    const home = variable("HOME")
+    const made = fs.CreateTempDirectory(home + "/.ssh", "ssh-copy-id.") else {
+        errorLine("mktemp: failed to create directory via template '" + home +
+            "/.ssh/ssh-copy-id.XXXXXXXXXX': No such file or directory")
+        errorLine(copy.program +
+            ": ERROR: failed to create required temporary directory under " +
+            "~/.ssh (HOME=\"" + home + "\")")
+        return 1
+    }
+    copy.scratch = text.Copy(made)
+    // The directory is created private; this only repeats the chmod.
+    discard linux.ChangeMode(copy.scratch, 448)
+    const code = copyIdWork(&copy)
+    closeControl(&copy)
+    // Nothing is left to do if the scratch directory cannot be removed.
+    discard fs.RemoveTree(copy.scratch, 4096, 8)
+    code
+}
+
+// Takes the one operand, the account to install into, and builds the ssh
+// arguments that reach it.
+fn copyIdTarget(&copy copyIdState, given texts.List, operands i32) void {
     const rest = given.Len() - operands
     if rest <= 0 {
         copyIdUsage(&copy)
-        return copy.stop
+        return
     }
     if rest != 1 {
         errorText(copy.program +
             ": ERROR: Too many arguments.  Expecting a target hostname, " +
             "got: \n\n")
         copyIdUsage(&copy)
-        return copy.stop
+        return
     }
     const userHost = given.At(operands)
     copy.shownHost = singleQuoted(userHost)
@@ -400,6 +444,11 @@ fn sshCopyId(shown String, given texts.List) i32 {
     }
     copy.host = joined(copy.host, copy.options)
     copy.host.Append(text.Copy(userHost))
+}
+
+// Falls back to the default key file when nothing else gives keys, and
+// stops when there are none at all.
+fn chooseIdentities(&copy copyIdState) void {
     if withoutTrailingNewlines(identities(copy)) == "" {
         if copy.publicFile == "" {
             copy.publicFile = text.Copy(copy.defaultFile)
@@ -407,31 +456,13 @@ fn sshCopyId(shown String, given texts.List) i32 {
         if readable(copy.publicFile) {
             const chosen = text.Copy(copy.publicFile)
             useIdFile(&copy, chosen)
-            if copy.stop >= 0 return copy.stop
+            if copy.stop >= 0 return
         }
     }
     errorLine(copy.program + ": INFO: Source of key(s) to be installed: " +
         shownSource(copy))
     if withoutTrailingNewlines(identities(copy)) == "" {
         errorLine(copy.program + ": ERROR: No identities found")
-        return 1
+        copy.stop = 1
     }
-    const home = variable("HOME")
-    const made = fs.CreateTempDirectory(home + "/.ssh", "ssh-copy-id.") else {
-        errorLine("mktemp: failed to create directory via template '" + home +
-            "/.ssh/ssh-copy-id.XXXXXXXXXX': No such file or directory")
-        errorLine(copy.program +
-            ": ERROR: failed to create required temporary directory under " +
-            "~/.ssh (HOME=\"" +
-            home + "\")")
-        return 1
-    }
-    copy.scratch = text.Copy(made)
-    // The directory is created private; this only repeats the chmod.
-    discard linux.ChangeMode(copy.scratch, 448)
-    const code = copyIdWork(&copy)
-    closeControl(&copy)
-    // Nothing is left to do if the scratch directory cannot be removed.
-    discard fs.RemoveTree(copy.scratch, 4096, 8)
-    code
 }

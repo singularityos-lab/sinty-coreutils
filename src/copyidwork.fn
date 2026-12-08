@@ -252,8 +252,26 @@ fn closeControl(&copy copyIdState) void {
 fn installNetScreen(&copy copyIdState) i32 {
     populateNewIds(&copy, 1)
     if copy.stop >= 0 return copy.stop
+    const keys = netScreenKeys(copy.newIds)
+    var added = 0
+    var index = 0
+    while index < keys.Len() {
+        const key = keys.At(index)
+        index += 1
+        if netScreenKey(copy, key, index) {
+            added += 1
+        }
+    }
+    if added == 0 return 1
+    copyIdReport(copy, indexText(added))
+    0
+}
+
+// The second space separated field of each key line, split into words as
+// cut and the shell leave it.
+fn netScreenKeys(newIds String) texts.List {
     var keys = texts.NewList()
-    const lines = readLines(copy.newIds)
+    const lines = readLines(newIds)
     var index = 0
     while index < lines.Len() {
         const line = lines.At(index)
@@ -265,40 +283,30 @@ fn installNetScreen(&copy copyIdState) i32 {
         }
         appendWords(&keys, fields.At(1))
     }
-    var added = 0
-    var number = 0
-    index = 0
-    while index < keys.Len() {
-        const key = keys.At(index)
-        index += 1
-        number += 1
-        if !text.Contains(key, "ssh-dss") {
-            errorLine(copy.program + ": WARNING: Non-dsa key (#" +
-                indexText(number) +
-                ") skipped (NetScreen only supports DSA keys)")
-            continue
-        }
-        var code = 0
-        if !copy.dryRun {
-            var session = list("-T")
-            const quiet = openNull()
-            code = runWithText(sshCommand(copy, session),
-                "set ssh pka-dsa key " + key + "\nsave\nexit\n",
-                copy.scratch, quiet, quiet)
-            closeOpened(quiet)
-        }
-        if code == 255 {
-            errorLine(copy.program + ": ERROR: installation of key #" +
-                indexText(number) +
-                " failed (please report a bug describing what caused this, " +
-                "so that we can make this message useful)")
-            continue
-        }
-        added += 1
+    keys
+}
+
+// Installs one key through the NetScreen command line; false when it was
+// skipped or failed.
+fn netScreenKey(copy copyIdState, key String, number i32) bool {
+    if !text.Contains(key, "ssh-dss") {
+        errorLine(copy.program + ": WARNING: Non-dsa key (#" +
+            indexText(number) + ") skipped (NetScreen only supports DSA keys)")
+        return false
     }
-    if added == 0 return 1
-    copyIdReport(copy, indexText(added))
-    0
+    if copy.dryRun return true
+    var session = list("-T")
+    const quiet = openNull()
+    const code = runWithText(sshCommand(copy, session),
+        "set ssh pka-dsa key " + key + "\nsave\nexit\n",
+        copy.scratch, quiet, quiet)
+    closeOpened(quiet)
+    if code != 255 return true
+    errorLine(copy.program + ": ERROR: installation of key #" +
+        indexText(number) +
+        " failed (please report a bug describing what caused this, " +
+        "so that we can make this message useful)")
+    false
 }
 
 fn copyIdReport(copy copyIdState, added String) void {

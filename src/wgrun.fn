@@ -207,17 +207,36 @@ fn wgShow(wg wgQuickState, what String) capturedRun {
 }
 
 fn setMtuUp(wg wgQuickState) i32 {
-    if wg.mtu != "" {
-        var set = list("ip")
-        set.Append("link")
-        set.Append("set")
-        set.Append("mtu")
-        set.Append(text.Copy(wg.mtu))
-        set.Append("up")
-        set.Append("dev")
-        set.Append(text.Copy(wg.interfaceName))
-        return logged(set)
+    var mtu = text.Copy(wg.mtu)
+    if mtu == "" {
+        mtu = decimalText(automaticMtu(wg) - 80)
     }
+    var set = list("ip")
+    set.Append("link")
+    set.Append("set")
+    set.Append("mtu")
+    set.Append($mtu)
+    set.Append("up")
+    set.Append("dev")
+    set.Append(text.Copy(wg.interfaceName))
+    logged(set)
+}
+
+// The largest MTU on the way to any endpoint, else the default route's,
+// else 1500.
+fn automaticMtu(wg wgQuickState) u64 {
+    var mtu = endpointsMtu(wg)
+    if mtu == 0 {
+        const routes = texts.Lines(capturedText("ip route show default"))
+        if routes.Len() > 0 {
+            mtu = routeMtu(routes.At(0))
+        }
+    }
+    if mtu == 0 return 1500
+    mtu
+}
+
+fn endpointsMtu(wg wgQuickState) u64 {
     var mtu u64 = 0
     const endpoints = texts.Lines(wgShow(wg, "endpoints").output)
     var index = 0
@@ -236,27 +255,7 @@ fn setMtuUp(wg wgQuickState) i32 {
             mtu = found
         }
     }
-    if mtu == 0 {
-        const routes = texts.Lines(capturedText("ip route show default"))
-        if routes.Len() > 0 {
-            const found = routeMtu(routes.At(0))
-            if found > mtu {
-                mtu = found
-            }
-        }
-    }
-    if mtu == 0 {
-        mtu = 1500
-    }
-    var set = list("ip")
-    set.Append("link")
-    set.Append("set")
-    set.Append("mtu")
-    set.Append(decimalText(mtu - 80))
-    set.Append("up")
-    set.Append("dev")
-    set.Append(text.Copy(wg.interfaceName))
-    logged(set)
+    mtu
 }
 
 // The prefix the resolvconf interface order asks for, "NAME." from a line

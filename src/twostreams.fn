@@ -88,22 +88,8 @@ fn compareTwoPacked(
         return 2
     }
     if comparer == 0 {
-        linux.DuplicateOnto(secondPipe.Reader, 0) else {
-            linux.ExitNow(126)
-            return 126
-        }
-        linux.DuplicateOnto(firstPipe.Reader, 5) else {
-            linux.ExitNow(126)
-            return 126
-        }
-        if secondPipe.Reader != 5 {
-            linux.CloseDescriptor(secondPipe.Reader)
-        }
-        if firstPipe.Reader != 5 {
-            linux.CloseDescriptor(firstPipe.Reader)
-        }
-        discard linux.Execute(path, arguments)
-        linux.ExitNow(127)
+        return execComparer(path, arguments, firstPipe.Reader,
+            secondPipe.Reader)
     }
     linux.CloseDescriptor(firstPipe.Reader)
     linux.CloseDescriptor(secondPipe.Reader)
@@ -114,3 +100,25 @@ fn compareTwoPacked(
     code
 }
 
+
+// In the forked child: the second stream becomes standard input, the first
+// descriptor 5, then the comparer replaces the child.
+fn execComparer(path String, arguments String, first i32, second i32) i32 {
+    linux.DuplicateOnto(second, 0) else {
+        linux.ExitNow(126)
+        return 126
+    }
+    linux.DuplicateOnto(first, 5) else {
+        linux.ExitNow(126)
+        return 126
+    }
+    if second != 5 {
+        linux.CloseDescriptor(second)
+    }
+    if first != 5 {
+        linux.CloseDescriptor(first)
+    }
+    discard linux.Execute(path, arguments)
+    linux.ExitNow(127)
+    127
+}
