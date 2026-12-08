@@ -1,0 +1,293 @@
+package coreutils
+
+import std.bytes
+import std.text
+import texts
+
+// The settings one wcurl run collects from its arguments.
+struct Wcurl {
+    Name String
+    CurlOptions String
+    Urls String
+    OutputPath String
+    UserOutput bool
+    DryRun bool
+    Decode bool
+}
+
+fn isHexDigit(byte u64, digits String) bool {
+    var index u64 = 0
+    while index < text.ByteLen(digits) {
+        if texts.ByteAt(digits, index) == byte return true
+        index += 1
+    }
+    false
+}
+
+fn hexValue(byte u64) u64 {
+    if byte >= 48 && byte <= 57 return byte - 48
+    if byte >= 97 && byte <= 102 return byte - 87
+    byte - 55
+}
+
+// Whether %XY decodes to a byte that may stand in a file name: not a
+// slash, a backslash or a colon.
+fn safePercent(high u64, low u64) bool {
+    const value = hexValue(high) * 16 + hexValue(low)
+    value != 47 && value != 92 && value != 58
+}
+
+// Decodes %XY sequences of printable bytes, as percent_decode does.
+fn percentDecode(value String, decode bool) String {
+    const builder = bytes.NewBuilder(text.ByteLen(value) + 1) else {
+        return text.Copy(value)
+    }
+    var output = builder
+    const size = text.ByteLen(value)
+    var index u64 = 0
+    while index < size {
+        const byte = texts.ByteAt(value, index)
+        index += 1
+        if byte != 37 || index >= size {
+            discard output.WriteByte(byte)
+            continue
+        }
+        const high = texts.ByteAt(value, index)
+        index += 1
+        if index >= size {
+            discard output.WriteByte(byte)
+            discard output.WriteByte(high)
+            continue
+        }
+        const low = texts.ByteAt(value, index)
+        index += 1
+        const decodable = decode && isHexDigit(high, "23456789abcdefABCDEF") &&
+            isHexDigit(low, "0123456789abcdefABCDEF") && safePercent(high, low)
+        if decodable {
+            discard output.WriteByte(hexValue(high) * 16 + hexValue(low))
+            continue
+        }
+        discard output.WriteByte(byte)
+        discard output.WriteByte(high)
+        discard output.WriteByte(low)
+    }
+    const finished = output.Finish() else {
+        return text.Copy(value)
+    }
+    const decoded = finished.Text()
+    match decoded {
+        Ok(result): result
+        Err(_): texts.Lossy(finished)
+    }
+}
+
+// The file name curl would save a URL under: the last path part, before
+// any query, decoded.
+fn urlFilename(url String, decode bool) String {
+    var rest = text.Copy(url)
+    const scheme = text.Find(rest, "//")
+    match scheme {
+        Some(at): {
+            if !text.Contains(texts.Slice(rest, 0, at), "/") {
+                rest = texts.Slice(rest, at + 2, text.ByteLen(rest))
+            }
+        }
+        None: {}
+    }
+    const query = text.Find(rest, "?")
+    match query {
+        Some(at): {
+            rest = texts.Slice(rest, 0, at)
+        }
+        None: {}
+    }
+    if !text.Contains(rest, "/") return ""
+    const parts = texts.Split(rest, 47)
+    percentDecode(texts.Replace(parts.At(parts.Len() - 1), ":", "%3A"), decode)
+}
+
+// The major and minor version curl --version reports, or -1 for a part
+// that is not a number.
+fn curlVersion() texts.List {
+    var asked = list("curl")
+    asked.Append("--version")
+    const shown = captured(asked)
+    const lines = texts.Lines(shown.Output)
+    var numbers = list("-1")
+    numbers.Append("-1")
+    if lines.Len() == 0 return numbers
+    const fields = texts.Split(lines.At(0), 32)
+    if fields.Len() < 2 return numbers
+    const parts = texts.Split(fields.At(1), 46)
+    var result = texts.NewList()
+    var index = 0
+    while index < 2 {
+        var part = ""
+        if index < parts.Len() {
+            part = text.Copy(parts.At(index))
+        }
+        index += 1
+        if part == "" || !allDigits(part) {
+            result.Append("-1")
+            continue
+        }
+        result.Append(text.Copy(part))
+    }
+    result
+}
+
+fn versionNumber(value String) i64 {
+    if value == "-1" return -1
+    const number = decimalOf(value)
+    const converted = i64.From(number) else {
+        return -1
+    }
+    converted
+}
+
+fn encodedUrl(value String) String {
+    texts.Replace(withoutTrailingNewlines(value), " ", "%20")
+}
+
+fn wcurlRun(settings Wcurl) i32 {
+    const version = curlVersion()
+    const major = versionNumber(version.At(0))
+    const minor = versionNumber(version.At(1))
+    var noClobber = ""
+    var parallel = ""
+    if major >= 8 {
+        noClobber = "--no-clobber"
+        parallel = "--parallel --parallel-max-host 5"
+        if major == 8 && minor >= 0 && minor < 16 {
+            parallel = "--parallel"
+        }
+    }
+    if major == 7 {
+        if minor >= 83 {
+            noClobber = "--no-clobber"
+        }
+        if minor >= 66 {
+            parallel = "--parallel"
+        }
+    }
+    const urls = splitAndExpand(settings.Urls)
+    if urls.Len() < 2 {
+        parallel = ""
+    }
+    var arguments = list("curl")
+    appendWords(&arguments, parallel)
+    var next = ""
+    var index = 0
+    while index < urls.Len() {
+        const url = urls.At(index)
+        index += 1
+        var output = text.Copy(settings.OutputPath)
+        if !settings.UserOutput {
+            output = urlFilename(url, settings.Decode)
+            if output == "" {
+                output = "index.html"
+            }
+        }
+        appendWords(&arguments, next)
+        appendWords(&arguments, "--fail --globoff --location --proto-default https --remote-time --retry 5")
+        appendWords(&arguments, noClobber)
+        arguments.Append("--output")
+        arguments.Append(text.Copy(output))
+        arguments = joined(arguments, splitAndExpand(settings.CurlOptions))
+        arguments.Append(text.Copy(url))
+        next = "--next"
+    }
+    if settings.DryRun {
+        var line = 0
+        while line < arguments.Len() {
+            out(arguments.At(line))
+            line += 1
+        }
+        return 0
+    }
+    replaceWith("curl", tail(arguments), texts.NewList())
+}
+
+fn wcurlMissing(settings Wcurl) i32 {
+    errorLine(settings.Name + ": 1: parameter not set")
+    2
+}
+
+// wcurl: downloads URLs with curl under the names they carry.
+fn wcurl(shown String, given texts.List) i32 {
+    var settings = Wcurl {
+        Name = baseName(shown)
+        CurlOptions = ""
+        Urls = ""
+        OutputPath = ""
+        UserOutput = false
+        DryRun = false
+        Decode = true
+    }
+    var index = 0
+    while index < given.Len() && given.At(index) != "" {
+        const word = given.At(index)
+        index += 1
+        if text.StartsWith(word, "--curl-options=") {
+            settings.CurlOptions = settings.CurlOptions + " " +
+                withoutTrailingNewlines(texts.Slice(word, 15, text.ByteLen(word)))
+            continue
+        }
+        if word == "--curl-options" {
+            if index >= given.Len() return wcurlMissing(settings)
+            settings.CurlOptions = settings.CurlOptions + " " + given.At(index)
+            index += 1
+            continue
+        }
+        if word == "--dry-run" {
+            settings.DryRun = true
+            continue
+        }
+        if text.StartsWith(word, "--output=") {
+            settings.UserOutput = true
+            settings.OutputPath = withoutTrailingNewlines(texts.Slice(word, 9, text.ByteLen(word)))
+            continue
+        }
+        if word == "-o" || word == "-O" || word == "--output" {
+            if index >= given.Len() return wcurlMissing(settings)
+            settings.UserOutput = true
+            settings.OutputPath = text.Copy(given.At(index))
+            index += 1
+            continue
+        }
+        if text.StartsWith(word, "-o") || text.StartsWith(word, "-O") {
+            settings.UserOutput = true
+            settings.OutputPath = withoutTrailingNewlines(texts.Slice(word, 2, text.ByteLen(word)))
+            continue
+        }
+        if word == "--no-decode-filename" {
+            settings.Decode = false
+            continue
+        }
+        if word == "-h" || word == "--help" {
+            wcurlUsage(settings.Name)
+            return 0
+        }
+        if word == "-V" || word == "--version" {
+            out("2026.01.05")
+            return 0
+        }
+        if word == "--" {
+            while index < given.Len() {
+                settings.Urls = settings.Urls + " " + encodedUrl(given.At(index))
+                index += 1
+            }
+            continue
+        }
+        if text.StartsWith(word, "-") {
+            errorLine("Unknown option: '" + word + "'.")
+            return 1
+        }
+        settings.Urls = settings.Urls + " " + encodedUrl(word)
+    }
+    if settings.Urls == "" {
+        errorLine("You must provide at least one URL to download.")
+        return 1
+    }
+    wcurlRun(settings)
+}

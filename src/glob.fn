@@ -1,5 +1,6 @@
 package coreutils
 
+import linux
 import std.text
 import texts
 
@@ -122,4 +123,82 @@ fn expandIn(entries texts.List, word String) texts.List {
     }
     if found.Len() == 0 return list(word)
     found
+}
+
+// Expands a word as the shell does for an unquoted word: each slash
+// separated part that is a pattern is matched against the directory
+// reached so far; the sorted paths that exist, or the word itself when
+// nothing matches.
+fn expandPathname(word String) texts.List {
+    if !isPattern(word) return list(word)
+    const parts = texts.Split(word, 47)
+    var paths = list("")
+    var index = 0
+    while index < parts.Len() {
+        const part = parts.At(index)
+        const first = index == 0
+        index += 1
+        var next = texts.NewList()
+        var at = 0
+        while at < paths.Len() {
+            const prefix = paths.At(at)
+            at += 1
+            var joint = prefix + "/"
+            if first {
+                joint = ""
+            }
+            if !isPattern(part) {
+                next.Append(joint + part)
+                continue
+            }
+            var directory = prefix
+            if first {
+                directory = "."
+            }
+            if directory == "" {
+                directory = "/"
+            }
+            const matches = expandIn(entriesOf(directory), part)
+            var m = 0
+            while m < matches.Len() {
+                const name = matches.At(m)
+                m += 1
+                if name == part && !globMatch(part, name) continue
+                next.Append(joint + name)
+            }
+        }
+        paths = next
+    }
+    var found = texts.NewList()
+    var p = 0
+    while p < paths.Len() {
+        const path = paths.At(p)
+        p += 1
+        if path != "" && symlinkOrExists(path) {
+            found.Append(text.Copy(path))
+        }
+    }
+    if found.Len() == 0 return list(word)
+    found.Sorted()
+}
+
+fn symlinkOrExists(path String) bool {
+    if pathExists(path) return true
+    const target = linux.ReadLink(path) else {
+        return false
+    }
+    target != ""
+}
+
+// Splits a text on blanks and expands each field, as an unquoted
+// variable expands.
+fn splitAndExpand(value String) texts.List {
+    const fields = texts.Fields(value)
+    var result = texts.NewList()
+    var index = 0
+    while index < fields.Len() {
+        result = joined(result, expandPathname(fields.At(index)))
+        index += 1
+    }
+    result
 }

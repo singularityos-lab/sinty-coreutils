@@ -34,6 +34,7 @@ fn dispatch(name String, shown String, given texts.List) i32 {
     if name == "resolvconf" return resolvConf(shown, given)
     if name == "wg-quick" return wgQuick(shown, given)
     if name == "ssh-copy-id" return sshCopyId(shown, given)
+    if name == "wcurl" return wcurl(shown, given)
     errorLine("foundation-coreutils: " + name + ": no such tool")
     127
 }
