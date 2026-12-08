@@ -32,6 +32,7 @@ fn dispatch(name String, shown String, given texts.List) i32 {
     if name == "mangohud" return mangoHud(name, given)
     if name == "usb-devices" return usbDevices()
     if name == "resolvconf" return resolvConf(shown, given)
+    if name == "wg-quick" return wgQuick(shown, given)
     errorLine("foundation-coreutils: " + name + ": no such tool")
     127
 }

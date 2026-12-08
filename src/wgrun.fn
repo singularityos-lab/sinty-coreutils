@@ -1,0 +1,339 @@
+package coreutils
+
+import linux
+import std.process
+import std.text
+import texts
+
+// What a command printed and how it ended.
+struct Captured {
+    Code i32
+    Output String
+}
+
+fn words(line String) texts.List {
+    texts.Fields(line)
+}
+
+// Runs a command quietly and keeps its standard output.
+fn captured(arguments texts.List) Captured {
+    const made = command(arguments.At(0), tail(arguments))
+    match made {
+        Ok(found): {
+            var running = found
+            const finished = running.Capture() else {
+                return Captured { Code = 127 Output = "" }
+            }
+            var output = ""
+            match finished.StdoutText() {
+                Ok(value): {
+                    output = value
+                }
+                Err(_): {}
+            }
+            Captured { Code = finished.ExitCode Output = output }
+        }
+        Err(_): Captured { Code = 127 Output = "" }
+    }
+}
+
+fn capturedText(line String) String {
+    const result = captured(words(line))
+    text.Copy(result.Output)
+}
+
+// Prints a command the way wg-quick's cmd does, then runs it.
+fn logged(arguments texts.List) i32 {
+    errorLine("[#] " + texts.Join(arguments, " "))
+    foreground(arguments.At(0), tail(arguments))
+}
+
+// Runs a logged command that reads a text on its standard input. The text
+// may hold private keys, so the file carrying it is private and removed
+// right after.
+fn loggedWithInput(arguments texts.List, input String) i32 {
+    errorLine("[#] " + texts.Join(arguments, " "))
+    const file = scratchFile("wg-quick")
+    if file == "" return 1
+    if !writeText(file, input, false) {
+        removeScratch(file)
+        return 1
+    }
+    const made = command(arguments.At(0), tail(arguments))
+    var code i32 = 127
+    match made {
+        Ok(found): {
+            var running = found
+            const redirected = running.SetRedirections(process.Redirections { Stdin = text.Copy(file) })
+            match redirected {
+                Ok: {
+                    const ended = running.RunForeground() else {
+                        removeScratch(file)
+                        return 126
+                    }
+                    code = ended
+                }
+                Err(_): {
+                    code = 126
+                }
+            }
+        }
+        Err(why): {
+            errorLine(why)
+        }
+    }
+    removeScratch(file)
+    code
+}
+
+// Runs a logged command that reads a text from descriptor 63, the way
+// bash hands over <(...); the file behind it is private and removed after.
+fn loggedWithFile(arguments texts.List, input String) i32 {
+    errorLine("[#] " + texts.Join(arguments, " "))
+    const path = linux.FindProgram(arguments.At(0))
+    if path == "" {
+        errorLine(arguments.At(0) + ": command not found")
+        return 127
+    }
+    const file = scratchFile("wg-quick")
+    if file == "" return 1
+    if !writeText(file, input, false) {
+        removeScratch(file)
+        return 1
+    }
+    const descriptor = linux.OpenToRead(file) else {
+        removeScratch(file)
+        return 1
+    }
+    removeScratch(file)
+    const vectorText = vector(arguments)
+    const child = linux.Fork() else {
+        linux.CloseDescriptor(descriptor)
+        return 1
+    }
+    if child == 0 {
+        discard linux.DuplicateOnto(descriptor, 63)
+        if descriptor != 63 {
+            linux.CloseDescriptor(descriptor)
+        }
+        discard linux.Execute(path, vectorText)
+        linux.ExitNow(127)
+    }
+    linux.CloseDescriptor(descriptor)
+    exitCode(child)
+}
+
+fn hasProgram(name String) bool {
+    linux.FindProgram(name) != ""
+}
+
+// The number after "mtu " in a text, or zero.
+fn mtuIn(output String) u64 {
+    const all = texts.Fields(output)
+    var index = 0
+    while index + 1 < all.Len() {
+        if all.At(index) == "mtu" && allDigits(all.At(index + 1)) return decimalOf(all.At(index + 1))
+        index += 1
+    }
+    0
+}
+
+// The word after "dev " in a text, or nothing.
+fn deviceIn(output String) String {
+    const all = texts.Fields(output)
+    var index = 0
+    while index + 1 < all.Len() {
+        if all.At(index) == "dev" return text.Copy(all.At(index + 1))
+        index += 1
+    }
+    ""
+}
+
+// The MTU a route output implies, directly or through its device.
+fn routeMtu(output String) u64 {
+    const direct = mtuIn(output)
+    if direct > 0 return direct
+    const device = deviceIn(output)
+    if device == "" return 0
+    var show = list("ip")
+    show.Append("link")
+    show.Append("show")
+    show.Append("dev")
+    show.Append(text.Copy(device))
+    mtuIn(captured(show).Output)
+}
+
+// The host of an endpoint written host:port or [host]:port.
+fn endpointHost(endpoint String) String {
+    var value = text.Copy(endpoint)
+    const parts = texts.Split(value, 58)
+    if parts.Len() < 2 return ""
+    const port = parts.At(parts.Len() - 1)
+    if !allDigits(port) return ""
+    value = texts.Slice(value, 0, text.ByteLen(value) - text.ByteLen(port) - 1)
+    if text.StartsWith(value, "[") {
+        value = texts.Slice(value, 1, text.ByteLen(value))
+    }
+    if text.EndsWith(value, "]") {
+        value = texts.Slice(value, 0, text.ByteLen(value) - 1)
+    }
+    if value == "" return ""
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        const byte = texts.ByteAt(value, index)
+        index += 1
+        if (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 58 || byte == 46 {
+            continue
+        }
+        return ""
+    }
+    value
+}
+
+fn wgShow(wg WgQuick, what String) Captured {
+    var show = list("wg")
+    show.Append("show")
+    show.Append(text.Copy(wg.Interface))
+    show.Append(text.Copy(what))
+    captured(show)
+}
+
+fn setMtuUp(wg WgQuick) i32 {
+    if wg.Mtu != "" {
+        var set = list("ip")
+        set.Append("link")
+        set.Append("set")
+        set.Append("mtu")
+        set.Append(text.Copy(wg.Mtu))
+        set.Append("up")
+        set.Append("dev")
+        set.Append(text.Copy(wg.Interface))
+        return logged(set)
+    }
+    var mtu u64 = 0
+    const endpoints = texts.Lines(wgShow(wg, "endpoints").Output)
+    var index = 0
+    while index < endpoints.Len() {
+        const fields = texts.Fields(endpoints.At(index))
+        index += 1
+        if fields.Len() < 2 continue
+        const host = endpointHost(fields.At(1))
+        if host == "" continue
+        var get = list("ip")
+        get.Append("route")
+        get.Append("get")
+        get.Append(text.Copy(host))
+        const found = routeMtu(captured(get).Output)
+        if found > mtu {
+            mtu = found
+        }
+    }
+    if mtu == 0 {
+        const routes = texts.Lines(capturedText("ip route show default"))
+        if routes.Len() > 0 {
+            const found = routeMtu(routes.At(0))
+            if found > mtu {
+                mtu = found
+            }
+        }
+    }
+    if mtu == 0 {
+        mtu = 1500
+    }
+    var set = list("ip")
+    set.Append("link")
+    set.Append("set")
+    set.Append("mtu")
+    set.Append(decimalText(mtu - 80))
+    set.Append("up")
+    set.Append("dev")
+    set.Append(text.Copy(wg.Interface))
+    logged(set)
+}
+
+// The prefix the resolvconf interface order asks for, "NAME." from a line
+// NAME*, or nothing.
+fn resolvconfPrefix() String {
+    const content = contentOrEmpty("/etc/resolvconf/interface-order")
+    const lines = texts.Lines(content)
+    var index = 0
+    while index < lines.Len() {
+        const line = texts.Trim(lines.At(index))
+        index += 1
+        if !text.EndsWith(line, "*") || text.ByteLen(line) < 2 continue
+        const name = texts.Slice(line, 0, text.ByteLen(line) - 1)
+        var fine = true
+        var at u64 = 0
+        while at < text.ByteLen(name) {
+            const byte = texts.ByteAt(name, at)
+            at += 1
+            const letter = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+            if !letter && (byte < 48 || byte > 57) && byte != 45 {
+                fine = false
+            }
+        }
+        if fine return name + "."
+    }
+    ""
+}
+
+fn setDns(&wg WgQuick) i32 {
+    if wg.Dns.Len() == 0 return 0
+    var input = ""
+    var index = 0
+    while index < wg.Dns.Len() {
+        input = input + "nameserver " + wg.Dns.At(index) + "\n"
+        index += 1
+    }
+    if wg.DnsSearch.Len() > 0 {
+        input = input + "search " + texts.Join(wg.DnsSearch, " ") + "\n"
+    }
+    var add = list("resolvconf")
+    add.Append("-a")
+    add.Append(resolvconfPrefix() + wg.Interface)
+    add.Append("-m")
+    add.Append("0")
+    add.Append("-x")
+    const code = loggedWithInput(add, input)
+    if code != 0 return code
+    wg.HaveSetDns = true
+    0
+}
+
+fn unsetDns(wg WgQuick) i32 {
+    if wg.Dns.Len() == 0 return 0
+    var remove = list("resolvconf")
+    remove.Append("-d")
+    remove.Append(resolvconfPrefix() + wg.Interface)
+    remove.Append("-f")
+    logged(remove)
+}
+
+// The firewall mark wg reports, in decimal, or nothing when it is off.
+fn fwmark(wg WgQuick) String {
+    const shown = wgShow(wg, "fwmark")
+    if shown.Code != 0 return ""
+    const value = texts.Trim(shown.Output)
+    if value == "" || value == "off" return ""
+    decimalText(integer(value))
+}
+
+fn routeTableUsed(table u64) bool {
+    texts.Trim(capturedText("ip -4 route show table " + decimalText(table))) != "" ||
+        texts.Trim(capturedText("ip -6 route show table " + decimalText(table))) != ""
+}
+
+fn addRoute(&wg WgQuick, network String) i32 {
+    var family = "-4"
+    if text.Contains(network, ":") {
+        family = "-6"
+    }
+    if wg.Table == "off" return 0
+    if wg.Table != "" && wg.Table != "auto" {
+        return logged(words("ip " + family + " route add " + network + " dev " + wg.Interface + " table " + wg.Table))
+    }
+    if text.EndsWith(network, "/0") return addDefault(&wg, network)
+    const present = capturedText("ip " + family + " route show dev " + wg.Interface + " match " + network)
+    if texts.Trim(present) != "" return 0
+    logged(words("ip " + family + " route add " + network + " dev " + wg.Interface))
+}

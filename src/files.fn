@@ -84,3 +84,17 @@ fn pathExists(path String) bool {
     }
     found
 }
+
+// Writes a whole file only its owner can read, as umask 077 leaves it.
+fn writePrivateText(path String, content String) bool {
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
+    const descriptor = linux.OpenFile(path, flags, 384) else {
+        return false
+    }
+    const written = linux.WriteAll(descriptor, bytes.FromText(content))
+    linux.CloseDescriptor(descriptor)
+    match written {
+        Ok: true
+        Err(_): false
+    }
+}

@@ -1,0 +1,296 @@
+package coreutils
+
+import linux
+import std.fs
+import std.text
+import texts
+
+// Runs hook snippets with %i expanded to the interface, each in its own
+// shell, stopping at the first that fails.
+fn executeHooks(wg WgQuick, hooks texts.List) i32 {
+    var index = 0
+    while index < hooks.Len() {
+        const hook = texts.Replace(hooks.At(index), "%i", wg.Interface)
+        index += 1
+        errorLine("[#] " + hook)
+        var shell = list("-c")
+        shell.Append(text.Copy(hook))
+        const code = foreground("sh", shell)
+        if code != 0 return code
+    }
+    0
+}
+
+fn addInterfaceLink(wg WgQuick) i32 {
+    const code = logged(words("ip link add dev " + wg.Interface + " type wireguard"))
+    if code == 0 return 0
+    var userspace = variable("WG_QUICK_USERSPACE_IMPLEMENTATION")
+    if userspace == "" {
+        userspace = "wireguard-go"
+    }
+    if pathExists("/sys/module/wireguard") || !hasProgram(userspace) return code
+    errorLine("[!] Missing WireGuard kernel module. Falling back to slow userspace implementation.")
+    var start = list(userspace)
+    start.Append(text.Copy(wg.Interface))
+    logged(start)
+}
+
+// The allowed IPs of every peer, most specific first, as sort -nr -k 2
+// -t / orders them.
+fn allowedNetworks(wg WgQuick) texts.List {
+    var found = texts.NewList()
+    const lines = texts.Lines(wgShow(wg, "allowed-ips").Output)
+    var index = 0
+    while index < lines.Len() {
+        const fields = texts.Fields(lines.At(index))
+        index += 1
+        var at = 1
+        while at < fields.Len() {
+            const network = fields.At(at)
+            at += 1
+            const parts = texts.Split(network, 47)
+            if parts.Len() != 2 || !allDigits(parts.At(1)) || !isAddressText(parts.At(0)) continue
+            found.Append(text.Copy(network))
+        }
+    }
+    var sorted = texts.NewList()
+    var used = texts.NewList()
+    while sorted.Len() < found.Len() {
+        var best = ""
+        var bestIndex = 0
+        var at = 0
+        while at < found.Len() {
+            const candidate = found.At(at)
+            at += 1
+            if used.Contains(indexText(at)) continue
+            if best == "" || networkBefore(candidate, best) {
+                best = text.Copy(candidate)
+                bestIndex = at
+            }
+        }
+        sorted.Append(text.Copy(best))
+        used.Append(indexText(bestIndex))
+    }
+    sorted
+}
+
+fn isAddressText(value String) bool {
+    if value == "" return false
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        const byte = texts.ByteAt(value, index)
+        index += 1
+        if (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 122) || byte == 58 || byte == 46 {
+            continue
+        }
+        return false
+    }
+    true
+}
+
+// Whether a network sorts before another: longer prefix first, then the
+// whole text in reverse byte order.
+fn networkBefore(first String, second String) bool {
+    const one = decimalOf(texts.Split(first, 47).At(1))
+    const two = decimalOf(texts.Split(second, 47).At(1))
+    if one != two return one > two
+    bytesAfter(first, second)
+}
+
+fn wgUp(&wg WgQuick) i32 {
+    const shown = capturedText("ip link show dev " + wg.Interface)
+    if texts.Trim(shown) != "" return wgDie(wg, "`" + wg.Interface + "' already exists")
+    var code = addInterfaceLink(wg)
+    if code == 0 {
+        code = upSteps(&wg)
+    }
+    if code == 0 return 0
+    discard deleteInterface(wg)
+    code
+}
+
+fn upSteps(&wg WgQuick) i32 {
+    var code = executeHooks(wg, wg.PreUp)
+    if code != 0 return code
+    var set = list("wg")
+    set.Append("setconf")
+    set.Append(text.Copy(wg.Interface))
+    set.Append("/dev/fd/63")
+    code = loggedWithFile(set, wg.WgConfig + "\n")
+    if code != 0 return code
+    var index = 0
+    while index < wg.Addresses.Len() {
+        const address = wg.Addresses.At(index)
+        index += 1
+        var family = "-4"
+        if text.Contains(address, ":") {
+            family = "-6"
+        }
+        var add = list("ip")
+        add.Append(text.Copy(family))
+        add.Append("address")
+        add.Append("add")
+        add.Append(text.Copy(address))
+        add.Append("dev")
+        add.Append(text.Copy(wg.Interface))
+        code = logged(add)
+        if code != 0 return code
+    }
+    code = setMtuUp(wg)
+    if code != 0 return code
+    code = setDns(&wg)
+    if code != 0 return code
+    const networks = allowedNetworks(wg)
+    index = 0
+    while index < networks.Len() {
+        code = addRoute(&wg, networks.At(index))
+        index += 1
+        if code != 0 return code
+    }
+    executeHooks(wg, wg.PostUp)
+}
+
+fn isWireguardInterface(wg WgQuick) bool {
+    const shown = capturedText("wg show interfaces")
+    texts.Fields(shown).Contains(wg.Interface)
+}
+
+fn wgDown(wg WgQuick) i32 {
+    if !isWireguardInterface(wg) return wgDie(wg, "`" + wg.Interface + "' is not a WireGuard interface")
+    var code = executeHooks(wg, wg.PreDown)
+    if code != 0 return code
+    if wg.SaveConfig {
+        code = saveConfig(wg)
+        if code != 0 return code
+    }
+    code = deleteInterface(wg)
+    if code != 0 return code
+    discard unsetDns(wg)
+    discard removeFirewall(wg)
+    executeHooks(wg, wg.PostDown)
+}
+
+// The configuration as the interface runs now, with the wg-quick keys
+// put back into its [Interface] section.
+fn saveConfig(wg WgQuick) i32 {
+    var section = "[Interface]\n"
+    const brief = texts.Fields(capturedText("ip -all -brief address show dev " + wg.Interface))
+    if brief.Len() > 2 && brief.At(0) == wg.Interface {
+        var index = 2
+        while index < brief.Len() {
+            section = section + "Address = " + brief.At(index) + "\n"
+            index += 1
+        }
+    }
+    var listed = captured(words("resolvconf -l " + resolvconfPrefix() + wg.Interface))
+    if listed.Code != 0 {
+        listed = Captured {
+            Code = 0
+            Output = contentOrEmpty("/etc/resolvconf/run/interface/" + resolvconfPrefix() + wg.Interface)
+        }
+    }
+    const lines = texts.Lines(listed.Output)
+    var index = 0
+    while index < lines.Len() {
+        const fields = texts.Fields(lines.At(index))
+        index += 1
+        if fields.Len() == 2 && fields.At(0) == "nameserver" {
+            section = section + "DNS = " + fields.At(1) + "\n"
+        }
+    }
+    if wg.Mtu != "" {
+        const mtu = mtuIn(capturedText("ip link show dev " + wg.Interface))
+        if mtu > 0 {
+            section = section + "MTU = " + decimalText(mtu) + "\n"
+        }
+    }
+    if wg.Table != "" {
+        section = section + "Table = " + wg.Table + "\n"
+    }
+    if wg.SaveConfig {
+        section = section + "SaveConfig = true\n"
+    }
+    section = section + hookLines("PreUp", wg.PreUp) + hookLines("PostUp", wg.PostUp)
+    section = section + hookLines("PreDown", wg.PreDown) + hookLines("PostDown", wg.PostDown)
+    errorLine("[#] wg showconf " + wg.Interface)
+    const current = captured(words("wg showconf " + wg.Interface))
+    if current.Code != 0 return current.Code
+    const updated = replaceFirst(Chomped(current.Output), "[Interface]\n", section) + "\n"
+    const temporary = wg.ConfigFile + ".tmp"
+    if !writePrivateText(temporary, updated) return wgDie(wg, "Could not write configuration file")
+    linux.Sync()
+    const moved = fs.Replace(temporary, wg.ConfigFile)
+    match moved {
+        Ok: 0
+        Err(_): {
+            removePath(temporary)
+            wgDie(wg, "Could not move configuration file")
+        }
+    }
+}
+
+fn hookLines(key String, hooks texts.List) String {
+    var lines = ""
+    var index = 0
+    while index < hooks.Len() {
+        lines = lines + key + " = " + hooks.At(index) + "\n"
+        index += 1
+    }
+    lines
+}
+
+// Asks for root through sudo, as auto_su does, by running this program
+// again with the same arguments.
+fn becomeRoot(wg WgQuick, given texts.List) i32 {
+    if linux.User() == 0 return -1
+    const self = linux.ResolvePath("/proc/self/exe") else {
+        return wgDie(wg, "cannot find itself")
+    }
+    var arguments = list("-p")
+    arguments.Append(wg.Program + " must be run as root. Please enter the password for %u to continue: ")
+    arguments.Append("--")
+    arguments.Append(text.Copy(self))
+    arguments.Append("wg-quick")
+    arguments = joined(arguments, given)
+    replaceWith("sudo", arguments, texts.NewList())
+}
+
+// wg-quick: sets up a WireGuard interface from a configuration file.
+fn wgQuick(shown String, given texts.List) i32 {
+    var wg = newWgQuick(baseName(shown))
+    if given.Len() == 1 {
+        const asked = given.At(0)
+        if asked == "--help" || asked == "-h" || asked == "help" {
+            wgUsage(wg.Program)
+            return 0
+        }
+    }
+    var verbs = list("up")
+    verbs.Append("down")
+    verbs.Append("save")
+    verbs.Append("strip")
+    if given.Len() != 2 || !verbs.Contains(given.At(0)) {
+        wgUsage(wg.Program)
+        return 1
+    }
+    const root = becomeRoot(wg, given)
+    if root >= 0 return root
+    const parsed = parseWgOptions(&wg, given.At(1))
+    if parsed != 0 return parsed
+    const verb = given.At(0)
+    if verb == "up" return wgUp(&wg)
+    if verb == "down" return wgDown(wg)
+    if verb == "save" {
+        if !isWireguardInterface(wg) return wgDie(wg, "`" + wg.Interface + "' is not a WireGuard interface")
+        return saveConfig(wg)
+    }
+    out(wg.WgConfig)
+    0
+}
+
+fn indexText(index i32) String {
+    const wide = u64.From(index) else {
+        return ""
+    }
+    decimalText(wide)
+}

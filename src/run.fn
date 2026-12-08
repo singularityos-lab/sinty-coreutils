@@ -143,3 +143,26 @@ fn allDigits(value String) bool {
 fn cloned(source texts.List) texts.List {
     joined(source, texts.NewList())
 }
+
+// Whether a text sorts after another byte by byte.
+fn bytesAfter(first String, second String) bool {
+    const one = text.ByteLen(first)
+    const two = text.ByteLen(second)
+    var index u64 = 0
+    while index < one && index < two {
+        const a = texts.ByteAt(first, index)
+        const b = texts.ByteAt(second, index)
+        if a != b return a > b
+        index += 1
+    }
+    one > two
+}
+
+// The text with the first occurrence of a part replaced.
+fn replaceFirst(value String, part String, replacement String) String {
+    const found = text.Find(value, part)
+    match found {
+        Some(at): texts.Slice(value, 0, at) + replacement + texts.Slice(value, at + text.ByteLen(part), text.ByteLen(value))
+        None: text.Copy(value)
+    }
+}

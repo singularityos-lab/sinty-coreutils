@@ -1,0 +1,240 @@
+package coreutils
+
+import linux
+import std.fs
+import std.text
+import texts
+
+// A wg-quick configuration: what wg setconf reads, plus the [Interface]
+// keys wg-quick handles itself.
+struct WgQuick {
+    Program String
+    ConfigFile String
+    Interface String
+    WgConfig String
+    Addresses texts.List
+    Mtu String
+    Dns texts.List
+    DnsSearch texts.List
+    Table String
+    PreUp texts.List
+    PostUp texts.List
+    PreDown texts.List
+    PostDown texts.List
+    SaveConfig bool
+    HaveSetDns bool
+    HaveSetFirewall bool
+    Failed i32
+}
+
+fn newWgQuick(program String) WgQuick {
+    WgQuick {
+        Program = text.Copy(program)
+        ConfigFile = ""
+        Interface = ""
+        WgConfig = ""
+        Addresses = texts.NewList()
+        Mtu = ""
+        Dns = texts.NewList()
+        DnsSearch = texts.NewList()
+        Table = ""
+        PreUp = texts.NewList()
+        PostUp = texts.NewList()
+        PreDown = texts.NewList()
+        PostDown = texts.NewList()
+        SaveConfig = false
+        HaveSetDns = false
+        HaveSetFirewall = false
+        Failed = 0
+    }
+}
+
+// Whether a name is 1 to 15 of the bytes an interface name may hold.
+fn isInterfaceName(name String) bool {
+    const size = text.ByteLen(name)
+    if size == 0 || size > 15 return false
+    var index u64 = 0
+    while index < size {
+        const byte = texts.ByteAt(name, index)
+        index += 1
+        if (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) {
+            continue
+        }
+        if byte == 95 || byte == 61 || byte == 43 || byte == 46 || byte == 45 continue
+        return false
+    }
+    true
+}
+
+fn wgDie(wg WgQuick, message String) i32 {
+    errorLine(wg.Program + ": " + message)
+    1
+}
+
+fn trimBlanks(value String) String {
+    texts.Trim(value)
+}
+
+fn permissionBits(path String) u32 {
+    const found = linux.Status(path) else {
+        return 0
+    }
+    found.Mode & 4095
+}
+
+fn isDnsServer(value String) bool {
+    if text.Contains(value, ":") return true
+    const size = text.ByteLen(value)
+    if size == 0 return false
+    var index u64 = 0
+    while index < size {
+        const byte = texts.ByteAt(value, index)
+        index += 1
+        if byte != 46 && (byte < 48 || byte > 57) return false
+    }
+    true
+}
+
+// Parses the configuration the way parse_options does; nonzero when it
+// stops wg-quick.
+fn parseWgOptions(&wg WgQuick, given String) i32 {
+    var file = text.Copy(given)
+    if isInterfaceName(file) {
+        file = "/etc/wireguard/" + file + ".conf"
+    }
+    if !pathExists(file) return wgDie(wg, "`" + file + "' does not exist")
+    const base = baseName(file)
+    if !text.EndsWith(base, ".conf") || !isInterfaceName(texts.Slice(base, 0, text.ByteLen(base) - 5)) {
+        return wgDie(wg, "The config file must be a valid interface name, followed by .conf")
+    }
+    const resolved = linux.ResolvePath(file) else {
+        return wgDie(wg, "`" + file + "' does not exist")
+    }
+    wg.ConfigFile = text.Copy(resolved)
+    const directory = texts.Slice(resolved, 0, text.ByteLen(resolved) - text.ByteLen(baseName(resolved)) - 1)
+    if (permissionBits(resolved) & permissionBits(directory) & 7) != 0 {
+        errorLine("Warning: `" + resolved + "' is world accessible")
+    }
+    wg.Interface = texts.Slice(base, 0, text.ByteLen(base) - 5)
+    const content = fs.ReadTextSync(resolved, 16777216) else {
+        return wgDie(wg, "`" + resolved + "' does not exist")
+    }
+    const lines = texts.Lines(content)
+    var inInterface = false
+    var index = 0
+    while index < lines.Len() {
+        const line = trimBlanks(lines.At(index))
+        index += 1
+        var stripped = text.Copy(line)
+        const hash = texts.Split(line, 35)
+        if hash.Len() > 0 {
+            stripped = text.Copy(hash.At(0))
+        }
+        const pieces = texts.Split(stripped, 61)
+        var key = text.Copy(stripped)
+        var value = text.Copy(stripped)
+        if pieces.Len() > 1 {
+            key = text.Copy(pieces.At(0))
+            value = texts.Slice(stripped, text.ByteLen(pieces.At(0)) + 1, text.ByteLen(stripped))
+        }
+        key = trimBlanks(key)
+        value = trimBlanks(value)
+        if text.StartsWith(key, "[") {
+            inInterface = false
+        }
+        if texts.Lower(key) == "[interface]" {
+            inInterface = true
+        }
+        if inInterface {
+            const handled = wgInterfaceKey(&wg, texts.Lower(key), value)
+            if wg.Failed != 0 return wg.Failed
+            if handled continue
+        }
+        wg.WgConfig = wg.WgConfig + line + "\n"
+    }
+    0
+}
+
+fn wgInterfaceKey(&wg WgQuick, key String, value String) bool {
+    if key == "address" {
+        appendWords(&wg.Addresses, texts.Replace(value, ",", " "))
+        return true
+    }
+    if key == "mtu" {
+        wg.Mtu = text.Copy(value)
+        return true
+    }
+    if key == "dns" {
+        const all = texts.Fields(texts.Replace(value, ",", " "))
+        var index = 0
+        while index < all.Len() {
+            const entry = all.At(index)
+            index += 1
+            if isDnsServer(entry) {
+                wg.Dns.Append(text.Copy(entry))
+                continue
+            }
+            wg.DnsSearch.Append(text.Copy(entry))
+        }
+        return true
+    }
+    if key == "table" {
+        wg.Table = text.Copy(value)
+        return true
+    }
+    if key == "preup" {
+        wg.PreUp.Append(text.Copy(value))
+        return true
+    }
+    if key == "predown" {
+        wg.PreDown.Append(text.Copy(value))
+        return true
+    }
+    if key == "postup" {
+        wg.PostUp.Append(text.Copy(value))
+        return true
+    }
+    if key == "postdown" {
+        wg.PostDown.Append(text.Copy(value))
+        return true
+    }
+    if key == "saveconfig" {
+        const lowered = texts.Lower(value)
+        if lowered == "true" {
+            wg.SaveConfig = true
+            return true
+        }
+        if lowered == "false" {
+            wg.SaveConfig = false
+            return true
+        }
+        wg.Failed = wgDie(wg, "`" + value + "' is neither true nor false")
+        return true
+    }
+    false
+}
+
+fn wgUsage(program String) void {
+    errorLine("Usage: " + program + " [ up | down | save | strip ] [ CONFIG_FILE | INTERFACE ]")
+    errorLine("")
+    errorLine("  CONFIG_FILE is a configuration file, whose filename is the interface name")
+    errorLine("  followed by `.conf'. Otherwise, INTERFACE is an interface name, with")
+    errorLine("  configuration found at /etc/wireguard/INTERFACE.conf. It is to be readable")
+    errorLine("  by wg(8)'s `setconf' sub-command, with the exception of the following additions")
+    errorLine("  to the [Interface] section, which are handled by " + program + ":")
+    errorLine("")
+    errorLine("  - Address: may be specified one or more times and contains one or more")
+    errorLine("    IP addresses (with an optional CIDR mask) to be set for the interface.")
+    errorLine("  - DNS: an optional DNS server to use while the device is up.")
+    errorLine("  - MTU: an optional MTU for the interface; if unspecified, auto-calculated.")
+    errorLine("  - Table: an optional routing table to which routes will be added; if")
+    errorLine("    unspecified or `auto', the default table is used. If `off', no routes")
+    errorLine("    are added.")
+    errorLine("  - PreUp, PostUp, PreDown, PostDown: script snippets which will be executed")
+    errorLine("    by sh(1) at the corresponding phases of the link, most commonly used")
+    errorLine("    to configure DNS. The string `%i' is expanded to INTERFACE.")
+    errorLine("  - SaveConfig: if set to `true', the configuration is saved from the current")
+    errorLine("    state of the interface upon shutdown.")
+    errorLine("")
+    errorLine("See wg-quick(8) for more info and examples.")
+}
