@@ -42,7 +42,8 @@ fn closeOpened(descriptor i32) void {
 // Runs a program reading a text, with its output and errors written to a
 // file only the owner can read.
 fn runToFile(arguments texts.List, input i32, file String) i32 {
-    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() |
+        linux.TruncateFlag()
     const descriptor = linux.OpenFile(file, flags, 384) else {
         errorLine(file + ": cannot write")
         return 1
@@ -54,16 +55,24 @@ fn runToFile(arguments texts.List, input i32, file String) i32 {
 
 // Runs a program with a text on its standard input, kept in a private file
 // inside a scratch directory.
-fn runWithText(arguments texts.List, input String, scratch String, output i32, error i32) i32 {
+fn runWithText(
+    arguments texts.List,
+    input String,
+    scratch String,
+    output i32,
+    error i32
+) i32 {
     const file = scratch + "/input"
     if !writePrivateText(file, input) {
         errorLine(file + ": cannot write")
         return 1
     }
     const descriptor = linux.OpenToRead(file) else {
+        // A scratch file already gone is what cleanup wants.
         discard fs.RemoveFile(file)
         return 1
     }
+    // A scratch file already gone is what cleanup wants.
     discard fs.RemoveFile(file)
     const code = runStreams(arguments, descriptor, output, error)
     linux.CloseDescriptor(descriptor)
@@ -74,13 +83,15 @@ fn runWithText(arguments texts.List, input String, scratch String, output i32, e
 // terminal.
 fn standardOutput(arguments texts.List, scratch String) capturedRun {
     const file = scratch + "/output"
-    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() |
+        linux.TruncateFlag()
     const descriptor = linux.OpenFile(file, flags, 384) else {
         return capturedRun { code = 1 output = "" }
     }
     const code = runStreams(arguments, 0, descriptor, 2)
     linux.CloseDescriptor(descriptor)
     const content = contentOrEmpty(file)
+    // A scratch file already gone is what cleanup wants.
     discard fs.RemoveFile(file)
     capturedRun { code = code output = content }
 }
@@ -129,7 +140,8 @@ fn lineCount(value String) u64 {
 fn shellError(error linux.Error) String {
     const described = linux.Describe(error)
     if described == "" return ""
-    upperFirst(texts.Slice(described, 0, 1)) + texts.Slice(described, 1, text.ByteLen(described))
+    upperFirst(texts.Slice(described, 0, 1)) + texts.Slice(described, 1,
+        text.ByteLen(described))
 }
 
 // Whether a text holds a word in any letter case, as grep -i finds it.
@@ -143,7 +155,8 @@ fn lastByteIsNewline(path String) bool {
 }
 
 fn appendText(path String, content String) bool {
-    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.AppendFlag()
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() |
+        linux.AppendFlag()
     const descriptor = linux.OpenFile(path, flags, 384) else {
         return false
     }
@@ -159,8 +172,10 @@ fn upperFirst(letter String) String {
     if text.ByteLen(letter) != 1 return text.Copy(letter)
     const byte = texts.ByteAt(letter, 0)
     if byte < 97 || byte > 122 return text.Copy(letter)
-    const capitals = texts.Split("A B C D E F G H I J K L M N O P Q R S T U V W X Y Z", 32)
-    const lowers = texts.Split("a b c d e f g h i j k l m n o p q r s t u v w x y z", 32)
+    const capitals = texts.Split("A B C D E F G H I J K L M N O P Q R S T U " +
+        "V W X Y Z", 32)
+    const lowers = texts.Split("a b c d e f g h i j k l m n o p q r s t u v " +
+        "w x y z", 32)
     var index = 0
     while index < lowers.Len() {
         if lowers.At(index) == letter return text.Copy(capitals.At(index))

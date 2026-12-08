@@ -8,9 +8,11 @@ import texts
 fn diffHelp(tool packedTool, program String) String {
     if tool.family == "xz" || tool.family == "lz" {
         const usage = texts.Replace(xzdiffUsage(), "${0##*/}", tool.name)
-        return texts.Replace(texts.Replace(usage, "$prog", program), "$0", tool.shown)
+        return texts.Replace(texts.Replace(usage, "$prog", program), "$0",
+            tool.shown)
     }
-    texts.Replace(texts.Replace(zdiffUsage(), "$prog", program), "$0", tool.shown)
+    texts.Replace(texts.Replace(zdiffUsage(), "$prog", program), "$0",
+        tool.shown)
 }
 
 fn diffVersion(tool packedTool, program String) String {
@@ -24,28 +26,35 @@ fn diffVersion(tool packedTool, program String) String {
 fn compressedName(file String) bool {
     if file == "-" return true
     hasCompressedSuffix(file, "gz") ||
-        endsWithAny(file, "-z .z -Z .Z _z .tgz .taz -bz2 .bz2 .tbz .tbz2 -xz .xz .txz -lzma .lzma .tlz -lz .lz -zst .zst .tzst -lzo .lzo -lz4 .lz4")
+        endsWithAny(file,
+        "-z .z -Z .Z _z .tgz .taz -bz2 .bz2 .tbz .tbz2 -xz .xz .txz " +
+        "-lzma .lzma .tlz -lz .lz -zst .zst .tzst -lzo .lzo -lz4 .lz4")
 }
 
 // The name a compressed file has once uncompressed.
 fn withoutSuffix(file String) String {
     var suffixes = texts.Fields(
-        ".tgz .taz .tbz2 .tbz .txz .tlz .tzst .gz -gz .bz2 -bz2 .xz -xz .lzma -lzma .lz -lz .zst -zst .lzo .lz4 .z -z .Z -Z _z"
+        ".tgz .taz .tbz2 .tbz .txz .tlz .tzst .gz -gz .bz2 -bz2 .xz -xz " +
+        ".lzma -lzma .lz -lz .zst -zst .lzo .lz4 .z -z .Z -Z _z"
     )
     var index = 0
     while index < suffixes.Len() {
         const suffix = suffixes.At(index)
         index += 1
         if !text.EndsWith(file, suffix) continue
-        const stem = texts.Slice(file, 0, text.ByteLen(file) - text.ByteLen(suffix))
-        if text.StartsWith(suffix, ".t") && text.ByteLen(suffix) > 2 return stem + ".tar"
+        const stem = texts.Slice(file, 0,
+            text.ByteLen(file) - text.ByteLen(suffix))
+        if text.StartsWith(suffix, ".t") && text.ByteLen(suffix) > 2 {
+            return stem + ".tar"
+        }
         return stem
     }
     text.Copy(file)
 }
 
 fn diffTakesArgument(option String) bool {
-    option == "-C" || option == "-D" || option == "-F" || option == "-I" || option == "-S" ||
+    option == "-C" || option == "-D" || option == "-F" || option == "-I" ||
+        option == "-S" ||
         option == "-U" || option == "-W" || option == "-X" || option == "-x"
 }
 
@@ -79,7 +88,8 @@ fn compressedDiff(tool packedTool, given texts.List) i32 {
         }
         if !filesOnly && diffTakesArgument(argument) {
             if index >= given.Len() {
-                errorLine(tool.shown + ": option requires an argument -- '" + argument + "'")
+                errorLine(tool.shown + ": option requires an argument -- '" +
+                    argument + "'")
                 return 2
             }
             options.Append(text.Copy(argument))
@@ -127,10 +137,16 @@ fn compareStatus(status process.PipeStatus) i32 {
     status.Consumer
 }
 
-fn joinedCompare(tool packedTool, compare texts.List, first String, second String) i32 {
+fn joinedCompare(
+    tool packedTool,
+    compare texts.List,
+    first String,
+    second String
+) i32 {
     if second == "" {
         if first == "-" || !compressedName(first) {
-            errorLine(tool.shown + ": " + first + ": unknown compressed file extension")
+            errorLine(tool.shown + ": " + first +
+                ": unknown compressed file extension")
             return 2
         }
         var consumer = cloned(compare)
@@ -146,7 +162,9 @@ fn joinedCompare(tool packedTool, compare texts.List, first String, second Strin
     }
     const firstPacked = compressedName(first)
     const secondPacked = compressedName(second)
-    if firstPacked && secondPacked return compareTwoPacked(tool.family, compare, first, second)
+    if firstPacked && secondPacked {
+        return compareTwoPacked(tool.family, compare, first, second)
+    }
     if firstPacked {
         var consumer = cloned(compare)
         consumer.Append("-")
@@ -193,7 +211,9 @@ fn pagerHelp(tool packedTool) String {
         }
         return texts.Replace(xzmoreUsage(), "${0##*/}", tool.name)
     }
-    if tool.operation == "less" return texts.Replace(zlessUsage(), "$0", tool.shown)
+    if tool.operation == "less" {
+        return texts.Replace(zlessUsage(), "$0", tool.shown)
+    }
     texts.Replace(zmoreUsage(), "$0", tool.shown)
 }
 
@@ -223,7 +243,8 @@ fn compressedPager(tool packedTool, given texts.List) i32 {
     while index < given.Len() {
         const argument = given.At(index)
         index += 1
-        if tool.operation == "less" && text.StartsWith(argument, "-") && argument != "-" {
+        if tool.operation == "less" && text.StartsWith(argument, "-") &&
+            argument != "-" {
             options.Append(text.Copy(argument))
             continue
         }
@@ -231,7 +252,8 @@ fn compressedPager(tool packedTool, given texts.List) i32 {
     }
     if files.Len() == 0 {
         if linux.IsTerminal(0) {
-            errorLine(tool.shown + ": missing operands; try '" + tool.shown + " --help' for help")
+            errorLine(tool.shown + ": missing operands; try '" + tool.shown +
+                " --help' for help")
             return 1
         }
         files.Append("-")

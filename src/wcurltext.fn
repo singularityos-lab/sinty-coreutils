@@ -2,38 +2,68 @@ package coreutils
 
 fn wcurlUsage(name String) void {
     var usage = ""
-    usage = usage + name + " -- a simple wrapper around curl to easily download files.\n"
+    usage = usage + name +
+        " -- a simple wrapper around curl to easily download files.\n"
     usage = usage + "\n"
     usage = usage + "Usage: " + name + " <URL>...\n"
-    usage = usage + "       " + name + " [--curl-options <CURL_OPTIONS>]... [--no-decode-filename] [-o|-O|--output <PATH>] [--dry-run] [--] <URL>...\n"
-    usage = usage + "       " + name + " [--curl-options=<CURL_OPTIONS>]... [--no-decode-filename] [--output=<PATH>] [--dry-run] [--] <URL>...\n"
+    usage = usage + "       " + name +
+        " [--curl-options <CURL_OPTIONS>]... [--no-decode-filename] " +
+        "[-o|-O|--output <PATH>] [--dry-run] [--] <URL>...\n"
+    usage = usage + "       " + name +
+        " [--curl-options=<CURL_OPTIONS>]... [--no-decode-filename] " +
+        "[--output=<PATH>] [--dry-run] [--] <URL>...\n"
     usage = usage + "       " + name + " -h|--help\n"
     usage = usage + "       " + name + " -V|--version\n"
     usage = usage + "\n"
     usage = usage + "Options:\n"
     usage = usage + "\n"
-    usage = usage + "  --curl-options <CURL_OPTIONS>: Specify extra options to be passed when invoking curl. May be\n"
-    usage = usage + "                                 specified more than once.\n"
+    usage = usage +
+        "  --curl-options <CURL_OPTIONS>: Specify extra options to be " +
+        "passed when invoking curl. May be\n"
+    usage = usage +
+        "                                 specified more than once.\n"
     usage = usage + "\n"
-    usage = usage + "  -o, -O, --output <PATH>: Use the provided output path instead of getting it from the URL. If\n"
-    usage = usage + "                           multiple URLs are provided, resulting files share the same name with a\n"
-    usage = usage + "                           number appended to the end (curl >= 7.83.0). If this option is provided\n"
-    usage = usage + "                           multiple times, only the last value is considered.\n"
+    usage = usage +
+        "  -o, -O, --output <PATH>: Use the provided output path instead of " +
+        "getting it from the URL. If\n"
+    usage = usage +
+        "                           multiple URLs are provided, resulting " +
+        "files share the same name with a\n"
+    usage = usage +
+        "                           number appended to the end (curl >= " +
+        "7.83.0). If this option is provided\n"
+    usage = usage +
+        "                           multiple times, only the last value is " +
+        "considered.\n"
     usage = usage + "\n"
-    usage = usage + "  --no-decode-filename: Do not percent-decode the output filename, even if the percent-encoding in\n"
-    usage = usage + "                        the URL was done by wcurl, e.g.: The URL contained whitespace.\n"
+    usage = usage +
+        "  --no-decode-filename: Do not percent-decode the output filename, " +
+        "even if the percent-encoding in\n"
+    usage = usage +
+        "                        the URL was done by wcurl, e.g.: The URL " +
+        "contained whitespace.\n"
     usage = usage + "\n"
-    usage = usage + "  --dry-run: Do not actually execute curl, just print what would be invoked.\n"
+    usage = usage +
+        "  --dry-run: Do not actually execute curl, just print what would " +
+        "be invoked.\n"
     usage = usage + "\n"
     usage = usage + "  -V, --version: Print version information.\n"
     usage = usage + "\n"
     usage = usage + "  -h, --help: Print this usage message.\n"
     usage = usage + "\n"
-    usage = usage + "  <CURL_OPTIONS>: Any option supported by curl can be set here. This is not used by wcurl; it is\n"
-    usage = usage + "                 instead forwarded to the curl invocation.\n"
+    usage = usage +
+        "  <CURL_OPTIONS>: Any option supported by curl can be set here. " +
+        "This is not used by wcurl; it is\n"
+    usage = usage +
+        "                 instead forwarded to the curl invocation.\n"
     usage = usage + "\n"
-    usage = usage + "  <URL>: URL to be downloaded. Anything that is not a parameter is considered\n"
-    usage = usage + "         an URL. Whitespace is percent-encoded and the URL is passed to curl, which\n"
-    usage = usage + "         then performs the parsing. May be specified more than once.\n"
+    usage = usage +
+        "  <URL>: URL to be downloaded. Anything that is not a parameter is " +
+        "considered\n"
+    usage = usage +
+        "         an URL. Whitespace is percent-encoded and the URL is " +
+        "passed to curl, which\n"
+    usage = usage +
+        "         then performs the parsing. May be specified more than once.\n"
     outText(usage)
 }

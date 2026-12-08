@@ -48,7 +48,9 @@ fn main(all [String]) i32 {
         }
         invoked = baseName(resolved)
     }
-    if invoked != "foundation-coreutils" return dispatch(invoked, path, arguments(all, 0))
+    if invoked != "foundation-coreutils" {
+        return dispatch(invoked, path, arguments(all, 0))
+    }
     if len(all) == 0 {
         errorLine("Usage: foundation-coreutils TOOL [ARGUMENT]...")
         return 2

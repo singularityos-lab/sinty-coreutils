@@ -16,7 +16,9 @@ fn emptySettings() shellSettings {
 }
 
 fn isNameByte(byte u64, first bool) bool {
-    if byte == 95 || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) return true
+    if byte == 95 || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) {
+        return true
+    }
     !first && byte >= 48 && byte <= 57
 }
 
@@ -32,7 +34,7 @@ fn assignedValue(line String, start u64) String {
         if byte == 39 {
             at += 1
             while at < size && texts.ByteAt(line, at) != 39 {
-                discard builder.Write(texts.Slice(line, at, at + 1))
+                put(&builder, texts.Slice(line, at, at + 1))
                 at += 1
             }
             at += 1
@@ -44,7 +46,7 @@ fn assignedValue(line String, start u64) String {
                 if texts.ByteAt(line, at) == 92 && at + 1 < size {
                     at += 1
                 }
-                discard builder.Write(texts.Slice(line, at, at + 1))
+                put(&builder, texts.Slice(line, at, at + 1))
                 at += 1
             }
             at += 1
@@ -53,7 +55,7 @@ fn assignedValue(line String, start u64) String {
         if byte == 92 && at + 1 < size {
             at += 1
         }
-        discard builder.Write(texts.Slice(line, at, at + 1))
+        put(&builder, texts.Slice(line, at, at + 1))
         at += 1
     }
     const value = builder.Finish() else {
@@ -74,10 +76,13 @@ fn readSettings(path String) shellSettings {
         index += 1
         if line == "" || text.StartsWith(line, "#") continue
         var at u64 = 0
-        while at < text.ByteLen(line) && isNameByte(texts.ByteAt(line, at), at == 0) {
+        while at < text.ByteLen(line) && isNameByte(texts.ByteAt(line, at),
+            at == 0) {
             at += 1
         }
-        if at == 0 || at >= text.ByteLen(line) || texts.ByteAt(line, at) != 61 continue
+        if at == 0 || at >= text.ByteLen(line) || texts.ByteAt(line, at) != 61 {
+            continue
+        }
         settings.keys.Append(texts.Slice(line, 0, at))
         settings.values.Append(assignedValue(line, at + 1))
     }

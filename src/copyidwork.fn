@@ -14,6 +14,7 @@ fn remoteVersion(copy copyIdState) String {
     const file = copy.scratch + "/version"
     discard runToFile(sshCommand(copy, probe), 0, file)
     const lines = readLines(contentOrEmpty(file))
+    // A scratch file already gone is what cleanup wants.
     discard fs.RemoveFile(file)
     var found = texts.NewList()
     var index = 0
@@ -28,7 +29,8 @@ fn remoteVersion(copy copyIdState) String {
             const at = text.Find(rest, marker)
             match at {
                 Some(position): {
-                    rest = texts.Slice(rest, position + text.ByteLen(marker), text.ByteLen(rest))
+                    rest = texts.Slice(rest, position + text.ByteLen(marker),
+                        text.ByteLen(rest))
                     seen = true
                 }
                 None: {
@@ -75,7 +77,8 @@ fn filterIds(copy copyIdState, success i32) String {
         const code = runToFile(arguments, quiet, outputFile)
         closeOpened(quiet)
         const output = contentOrEmpty(outputFile)
-        const installed = code == success || (copy.sftp && text.Contains(output, "allows sftp connections only"))
+        const installed = code == success || (copy.sftp && text.Contains(output,
+                "allows sftp connections only"))
         var addition = ""
         if !installed && text.Contains(output, "Permission denied") {
             addition = id + "\n"
@@ -114,7 +117,8 @@ fn populateNewIds(&copy copyIdState, success i32) void {
         return
     }
     errorLine(copy.program +
-        ": INFO: attempting to log in with the new key(s), to filter out any that are already installed")
+        ": INFO: attempting to log in with the new key(s), to filter out " +
+        "any that are already installed")
     copy.newIds = withoutTrailingNewlines(filterIds(copy, success))
     if text.StartsWith(copy.newIds, "ERROR: ") {
         errorText("\n" + copy.program + ": " + copy.newIds + "\n\n")
@@ -123,13 +127,16 @@ fn populateNewIds(&copy copyIdState, success i32) void {
     }
     if copy.newIds == "" {
         errorText("\n" + copy.program +
-            ": WARNING: All keys were skipped because they already exist on the remote system.\n")
-        errorText("\t\t(if you think this is a mistake, you may want to use -f option)\n\n")
+            ": WARNING: All keys were skipped because they already exist on " +
+            "the remote system.\n")
+        errorText("\t\t(if you think this is a mistake, you may want to use " +
+            "-f option)\n\n")
         copy.stop = 0
         return
     }
     errorLine(copy.program + ": INFO: " + decimalText(lineCount(copy.newIds)) +
-        " key(s) remain to be installed -- if you are prompted now it is to install the new keys")
+        " key(s) remain to be installed -- if you are prompted now it is to " +
+        "install the new keys")
 }
 
 // The remote command that appends the keys arriving on its standard
@@ -144,7 +151,8 @@ fn installKeysCommand(copy copyIdState) String {
     lines.Append("umask 077;")
     lines.Append("AUTH_KEY_FILE=\"" + copy.targetPath + "\";")
     lines.Append("[ -f /etc/openwrt_release ] &&")
-    lines.Append("{ [ \"$LOGNAME\" = \"root\" ] || [ \"$(id -u)\" = \"0\" ]; } &&")
+    lines.Append("{ [ \"$LOGNAME\" = \"root\" ] || [ \"$(id -u)\" = \"0\" " +
+        "]; } &&")
     lines.Append("AUTH_KEY_FILE=/etc/dropbear/authorized_keys;")
     lines.Append("[ \"`uname -s`\" = \"Haiku\" ] &&")
     lines.Append("AUTH_KEY_FILE=config/settings/ssh/authorized_keys;")
@@ -206,7 +214,10 @@ fn installViaSftp(&copy copyIdState, keys String) i32 {
     const quiet = openNull()
     discard runStreams(sshCommand(copy, master), quiet, 1, 2)
     closeOpened(quiet)
-    if sftpBatch(copy, "-get \"" + authKeyFile + "\" \"" + local + "\"\n") != 0 return 1
+    if sftpBatch(copy, "-get \"" + authKeyFile + "\" \"" + local +
+        "\"\n") != 0 {
+        return 1
+    }
     if pathExists(local) && !lastByteIsNewline(local) {
         discard appendText(local, "\n")
     }
@@ -262,7 +273,8 @@ fn installNetScreen(&copy copyIdState) i32 {
         index += 1
         number += 1
         if !text.Contains(key, "ssh-dss") {
-            errorLine(copy.program + ": WARNING: Non-dsa key (#" + indexText(number) +
+            errorLine(copy.program + ": WARNING: Non-dsa key (#" +
+                indexText(number) +
                 ") skipped (NetScreen only supports DSA keys)")
             continue
         }
@@ -270,13 +282,16 @@ fn installNetScreen(&copy copyIdState) i32 {
         if !copy.dryRun {
             var session = list("-T")
             const quiet = openNull()
-            code = runWithText(sshCommand(copy, session), "set ssh pka-dsa key " + key + "\nsave\nexit\n",
+            code = runWithText(sshCommand(copy, session),
+                "set ssh pka-dsa key " + key + "\nsave\nexit\n",
                 copy.scratch, quiet, quiet)
             closeOpened(quiet)
         }
         if code == 255 {
-            errorLine(copy.program + ": ERROR: installation of key #" + indexText(number) +
-                " failed (please report a bug describing what caused this, so that we can make this message useful)")
+            errorLine(copy.program + ": ERROR: installation of key #" +
+                indexText(number) +
+                " failed (please report a bug describing what caused this, " +
+                "so that we can make this message useful)")
             continue
         }
         added += 1
@@ -288,7 +303,8 @@ fn installNetScreen(&copy copyIdState) i32 {
 
 fn copyIdReport(copy copyIdState, added String) void {
     if copy.dryRun {
-        outText("=-=-=-=-=-=-=-=\nWould have added the following key(s):\n\n" + copy.newIds +
+        outText("=-=-=-=-=-=-=-=\nWould have added the following key(s):\n\n" +
+            copy.newIds +
             "\n=-=-=-=-=-=-=-=\n")
         return
     }
@@ -310,12 +326,16 @@ fn copyIdReport(copy copyIdState, added String) void {
         hint = hint + "-" + portOption + " " + copy.port + " "
     }
     hint = hint + copy.shownHost
-    outText("\nNumber of key(s) added: " + added + "\n\nNow try logging into the machine, with: \"" + hint +
-        "\"\nand check to make sure that only the key(s) you wanted were added.\n\n")
+    outText("\nNumber of key(s) added: " + added +
+        "\n\nNow try logging into the machine, with: \"" + hint +
+        "\"\nand check to make sure that only the key(s) you wanted were " +
+        "added.\n\n")
 }
 
 fn copyIdWork(&copy copyIdState) i32 {
-    if text.StartsWith(remoteVersion(copy), "NetScreen") return installNetScreen(&copy)
+    if text.StartsWith(remoteVersion(copy), "NetScreen") {
+        return installNetScreen(&copy)
+    }
     populateNewIds(&copy, 0)
     if copy.stop >= 0 return copy.stop
     if !copy.dryRun {

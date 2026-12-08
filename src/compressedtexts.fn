@@ -3,8 +3,10 @@ package coreutils
 fn gunzipVersion() String {
     "gunzip (gzip) 1.14\n" +
         "Copyright (C) 2025 Free Software Foundation, Inc.\n" +
-        "This is free software.  You may redistribute copies of it under the terms of\n" +
-        "the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n" +
+        "This is free software.  You may redistribute copies of it under " +
+        "the terms of\n" +
+        "the GNU General Public License " +
+        "<https://www.gnu.org/licenses/gpl.html>.\n" +
         "There is NO WARRANTY, to the extent permitted by law.\n" +
         "\n" +
         "Written by Paul Eggert."
@@ -14,18 +16,24 @@ fn gunzipUsage() String {
     "Usage: $0 [OPTION]... [FILE]...\n" +
         "Uncompress FILEs (by default, in-place).\n" +
         "\n" +
-        "Mandatory arguments to long options are mandatory for short options too.\n" +
+        "Mandatory arguments to long options are mandatory for short " +
+        "options too.\n" +
         "\n" +
-        "  -c, --stdout      write on standard output, keep original files unchanged\n" +
-        "  -f, --force       force overwrite of output file and compress links\n" +
+        "  -c, --stdout      write on standard output, keep original files " +
+        "unchanged\n" +
+        "  -f, --force       force overwrite of output file and compress " +
+        "links\n" +
         "  -k, --keep        keep (don't delete) input files\n" +
         "  -l, --list        list compressed file contents\n" +
-        "  -n, --no-name     do not save or restore the original name and timestamp\n" +
-        "  -N, --name        save or restore the original name and timestamp\n" +
+        "  -n, --no-name     do not save or restore the original name and " +
+        "timestamp\n" +
+        "  -N, --name        save or restore the original name and " +
+        "timestamp\n" +
         "  -q, --quiet       suppress all warnings\n" +
         "  -r, --recursive   operate recursively on directories\n" +
         "  -S, --suffix=SUF  use suffix SUF on compressed files\n" +
-        "      --synchronous synchronous output (safer if system crashes, but slower)\n" +
+        "      --synchronous synchronous output (safer if system crashes, " +
+        "but slower)\n" +
         "  -t, --test        test compressed file integrity\n" +
         "  -v, --verbose     verbose mode\n" +
         "      --help        display this help and exit\n" +
@@ -39,8 +47,10 @@ fn gunzipUsage() String {
 fn uncompressVersion() String {
     "gunzip (gzip) 1.14\n" +
         "Copyright (C) 2025 Free Software Foundation, Inc.\n" +
-        "This is free software.  You may redistribute copies of it under the terms of\n" +
-        "the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n" +
+        "This is free software.  You may redistribute copies of it under " +
+        "the terms of\n" +
+        "the GNU General Public License " +
+        "<https://www.gnu.org/licenses/gpl.html>.\n" +
         "There is NO WARRANTY, to the extent permitted by law.\n" +
         "\n" +
         "Written by Paul Eggert."
@@ -50,18 +60,24 @@ fn uncompressUsage() String {
     "Usage: $0 [OPTION]... [FILE]...\n" +
         "Uncompress FILEs (by default, in-place).\n" +
         "\n" +
-        "Mandatory arguments to long options are mandatory for short options too.\n" +
+        "Mandatory arguments to long options are mandatory for short " +
+        "options too.\n" +
         "\n" +
-        "  -c, --stdout      write on standard output, keep original files unchanged\n" +
-        "  -f, --force       force overwrite of output file and compress links\n" +
+        "  -c, --stdout      write on standard output, keep original files " +
+        "unchanged\n" +
+        "  -f, --force       force overwrite of output file and compress " +
+        "links\n" +
         "  -k, --keep        keep (don't delete) input files\n" +
         "  -l, --list        list compressed file contents\n" +
-        "  -n, --no-name     do not save or restore the original name and timestamp\n" +
-        "  -N, --name        save or restore the original name and timestamp\n" +
+        "  -n, --no-name     do not save or restore the original name and " +
+        "timestamp\n" +
+        "  -N, --name        save or restore the original name and " +
+        "timestamp\n" +
         "  -q, --quiet       suppress all warnings\n" +
         "  -r, --recursive   operate recursively on directories\n" +
         "  -S, --suffix=SUF  use suffix SUF on compressed files\n" +
-        "      --synchronous synchronous output (safer if system crashes, but slower)\n" +
+        "      --synchronous synchronous output (safer if system crashes, " +
+        "but slower)\n" +
         "  -t, --test        test compressed file integrity\n" +
         "  -v, --verbose     verbose mode\n" +
         "      --help        display this help and exit\n" +
@@ -75,8 +91,10 @@ fn uncompressUsage() String {
 fn zcatVersion() String {
     "zcat (gzip) 1.14\n" +
         "Copyright (C) 2025 Free Software Foundation, Inc.\n" +
-        "This is free software.  You may redistribute copies of it under the terms of\n" +
-        "the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n" +
+        "This is free software.  You may redistribute copies of it under " +
+        "the terms of\n" +
+        "the GNU General Public License " +
+        "<https://www.gnu.org/licenses/gpl.html>.\n" +
         "There is NO WARRANTY, to the extent permitted by law.\n" +
         "\n" +
         "Written by Paul Eggert."
@@ -86,12 +104,14 @@ fn zcatUsage() String {
     "Usage: $0 [OPTION]... [FILE]...\n" +
         "Uncompress FILEs to standard output.\n" +
         "\n" +
-        "  -f, --force       force; read compressed data even from a terminal\n" +
+        "  -f, --force       force; read compressed data even from a " +
+        "terminal\n" +
         "  -l, --list        list compressed file contents\n" +
         "  -q, --quiet       suppress all warnings\n" +
         "  -r, --recursive   operate recursively on directories\n" +
         "  -S, --suffix=SUF  use suffix SUF on compressed files\n" +
-        "      --synchronous synchronous output (safer if system crashes, but slower)\n" +
+        "      --synchronous synchronous output (safer if system crashes, " +
+        "but slower)\n" +
         "  -t, --test        test compressed file integrity\n" +
         "  -v, --verbose     verbose mode\n" +
         "      --help        display this help and exit\n" +
@@ -105,8 +125,10 @@ fn zcatUsage() String {
 fn zcmpVersion() String {
     "zcmp (gzip) 1.14\n" +
         "Copyright (C) 2025 Free Software Foundation, Inc.\n" +
-        "This is free software.  You may redistribute copies of it under the terms of\n" +
-        "the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n" +
+        "This is free software.  You may redistribute copies of it under " +
+        "the terms of\n" +
+        "the GNU General Public License " +
+        "<https://www.gnu.org/licenses/gpl.html>.\n" +
         "There is NO WARRANTY, to the extent permitted by law.\n" +
         "\n" +
         "Written by Paul Eggert."
@@ -114,9 +136,11 @@ fn zcmpVersion() String {
 
 fn zcmpUsage() String {
     "Usage: $0 [OPTION]... FILE1 [FILE2]\n" +
-        "Compare FILE1 to FILE2 byte by byte, using their uncompressed contents\n" +
+        "Compare FILE1 to FILE2 byte by byte, using their uncompressed " +
+        "contents\n" +
         "if they are compressed.  If FILE2 is omitted, compare FILE1 to the\n" +
-        "uncompressed contents of FILE1.gz.  Do comparisons like 'cmp' does.\n" +
+        "uncompressed contents of FILE1.gz.  Do comparisons like 'cmp' " +
+        "does.\n" +
         "\n" +
         "Options are the same as for 'cmp'.\n" +
         "\n" +
@@ -128,8 +152,10 @@ fn zcmpUsage() String {
 fn zdiffVersion() String {
     "z$prog (gzip) 1.14\n" +
         "Copyright (C) 2025 Free Software Foundation, Inc.\n" +
-        "This is free software.  You may redistribute copies of it under the terms of\n" +
-        "the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n" +
+        "This is free software.  You may redistribute copies of it under " +
+        "the terms of\n" +
+        "the GNU General Public License " +
+        "<https://www.gnu.org/licenses/gpl.html>.\n" +
         "There is NO WARRANTY, to the extent permitted by law.\n" +
         "\n" +
         "Written by Jean-loup Gailly."
@@ -137,8 +163,10 @@ fn zdiffVersion() String {
 
 fn zdiffUsage() String {
     "Usage: $0 [OPTION]... FILE1 [FILE2]\n" +
-        "Compare FILE1 to FILE2, using their uncompressed contents if they are\n" +
-        "compressed.  If FILE2 is omitted, compare FILE1 to the uncompressed\n" +
+        "Compare FILE1 to FILE2, using their uncompressed contents if they " +
+        "are\n" +
+        "compressed.  If FILE2 is omitted, compare FILE1 to the " +
+        "uncompressed\n" +
         "contents of FILE1.gz.  Do comparisons like '$prog' does.\n" +
         "\n" +
         "OPTIONs are the same as for '$prog'.\n" +
@@ -149,8 +177,10 @@ fn zdiffUsage() String {
 fn zgrepVersion() String {
     "zgrep (gzip) 1.14\n" +
         "Copyright (C) 2025 Free Software Foundation, Inc.\n" +
-        "This is free software.  You may redistribute copies of it under the terms of\n" +
-        "the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n" +
+        "This is free software.  You may redistribute copies of it under " +
+        "the terms of\n" +
+        "the GNU General Public License " +
+        "<https://www.gnu.org/licenses/gpl.html>.\n" +
         "There is NO WARRANTY, to the extent permitted by law.\n" +
         "\n" +
         "Written by Jean-loup Gailly."
@@ -161,8 +191,10 @@ fn zgrepUsage() String {
         "Look for instances of PATTERN in the input FILEs, using their\n" +
         "uncompressed contents if they are compressed.\n" +
         "\n" +
-        "OPTIONs are the same as for 'grep', except that the following 'grep'\n" +
-        "options are not supported: --dereference-recursive (-R), --directories (-d),\n" +
+        "OPTIONs are the same as for 'grep', except that the following " +
+        "'grep'\n" +
+        "options are not supported: --dereference-recursive (-R), " +
+        "--directories (-d),\n" +
         "--exclude, --exclude-from, --exclude-dir, --include, --null (-Z),\n" +
         "--null-data (-z), and --recursive (-r).\n" +
         "\n" +
@@ -172,8 +204,10 @@ fn zgrepUsage() String {
 fn zlessVersion() String {
     "zless (gzip) 1.14\n" +
         "Copyright (C) 2025 Free Software Foundation, Inc.\n" +
-        "This is free software.  You may redistribute copies of it under the terms of\n" +
-        "the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n" +
+        "This is free software.  You may redistribute copies of it under " +
+        "the terms of\n" +
+        "the GNU General Public License " +
+        "<https://www.gnu.org/licenses/gpl.html>.\n" +
         "There is NO WARRANTY, to the extent permitted by law.\n" +
         "\n" +
         "Written by Paul Eggert."
@@ -181,7 +215,8 @@ fn zlessVersion() String {
 
 fn zlessUsage() String {
     "Usage: $0 [OPTION]... [FILE]...\n" +
-        "Like 'less', but operate on the uncompressed contents of any compressed FILEs.\n" +
+        "Like 'less', but operate on the uncompressed contents of any " +
+        "compressed FILEs.\n" +
         "\n" +
         "Options are the same as for 'less'.\n" +
         "\n" +
@@ -191,8 +226,10 @@ fn zlessUsage() String {
 fn zmoreVersion() String {
     "zmore (gzip) 1.14\n" +
         "Copyright (C) 2025 Free Software Foundation, Inc.\n" +
-        "This is free software.  You may redistribute copies of it under the terms of\n" +
-        "the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n" +
+        "This is free software.  You may redistribute copies of it under " +
+        "the terms of\n" +
+        "the GNU General Public License " +
+        "<https://www.gnu.org/licenses/gpl.html>.\n" +
         "There is NO WARRANTY, to the extent permitted by law.\n" +
         "\n" +
         "Written by Jean-loup Gailly."
@@ -200,7 +237,8 @@ fn zmoreVersion() String {
 
 fn zmoreUsage() String {
     "Usage: $0 [OPTION]... [FILE]...\n" +
-        "Like 'more', but operate on the uncompressed contents of any compressed FILEs.\n" +
+        "Like 'more', but operate on the uncompressed contents of any " +
+        "compressed FILEs.\n" +
         "\n" +
         "Report bugs to <bug-gzip@gnu.org>."
 }
@@ -225,11 +263,14 @@ fn xzdiffVersion() String {
 
 fn xzdiffUsage() String {
     "Usage: ${0##*/} [OPTION]... FILE1 [FILE2]\n" +
-        "Compare FILE1 to FILE2, using their uncompressed contents if they are\n" +
-        "compressed.  If FILE2 is omitted, then the files compared are FILE1 and\n" +
+        "Compare FILE1 to FILE2, using their uncompressed contents if they " +
+        "are\n" +
+        "compressed.  If FILE2 is omitted, then the files compared are " +
+        "FILE1 and\n" +
         "FILE1 from which the compression format suffix has been stripped.\n" +
         "\n" +
-        "Do comparisons like '$cmp' does.  OPTIONs are the same as for '$cmp'.\n" +
+        "Do comparisons like '$cmp' does.  OPTIONs are the same as for " +
+        "'$cmp'.\n" +
         "\n" +
         "Report bugs to <xz@tukaani.org>."
 }
@@ -240,7 +281,8 @@ fn xzlessVersion() String {
 
 fn xzlessUsage() String {
     "Usage: ${0##*/} [OPTION]... [FILE]...\n" +
-        "Like 'less', but operate on the uncompressed contents of xz compressed FILEs.\n" +
+        "Like 'less', but operate on the uncompressed contents of xz " +
+        "compressed FILEs.\n" +
         "\n" +
         "Options are the same as for 'less'.\n" +
         "\n" +
@@ -253,7 +295,8 @@ fn xzmoreVersion() String {
 
 fn xzmoreUsage() String {
     "Usage: ${0##*/} [OPTION]... [FILE]...\n" +
-        "Like 'more', but operate on the uncompressed contents of xz compressed FILEs.\n" +
+        "Like 'more', but operate on the uncompressed contents of xz " +
+        "compressed FILEs.\n" +
         "\n" +
         "Report bugs to <xz@tukaani.org>."
 }

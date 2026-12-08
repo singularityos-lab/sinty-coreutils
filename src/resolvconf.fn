@@ -15,14 +15,20 @@ fn resolvconfUsage(name String) String {
         "Commands:\n" +
         "  -a $INTERFACE    Add DNS information to the specified interface\n" +
         "                   (DNS supplied via stdin in resolv.conf format)\n" +
-        "  -C $PATTERN      Deprecate DNS information for matched interfaces\n" +
-        "  -c $PATTERN      Configure DNS information for matched interfaces\n" +
-        "  -d $INTERFACE    Delete DNS information from the specified interface\n" +
+        "  -C $PATTERN      Deprecate DNS information for matched " +
+        "interfaces\n" +
+        "  -c $PATTERN      Configure DNS information for matched " +
+        "interfaces\n" +
+        "  -d $INTERFACE    Delete DNS information from the specified " +
+        "interface\n" +
         "  -h               Show this help cruft\n" +
-        "  -i [$PATTERN]    Show interfaces that have supplied DNS information\n" +
-        "                   optionally from interfaces that match the specified\n" +
+        "  -i [$PATTERN]    Show interfaces that have supplied DNS " +
+        "information\n" +
+        "                   optionally from interfaces that match the " +
+        "specified\n" +
         "                   pattern\n" +
-        "  -l [$PATTERN]    Show DNS information, optionally from interfaces\n" +
+        "  -l [$PATTERN]    Show DNS information, optionally from " +
+        "interfaces\n" +
         "                   that match the specified pattern\n" +
         "\n" +
         "  -u               Run updates from our current DNS information\n" +
@@ -37,10 +43,12 @@ fn resolvconfUsage(name String) String {
         "Subscriber and System Init Commands:\n" +
         "  -I               Init the state dir\n" +
         "  -r $SERVICE      Restart the system service\n" +
-        "                   (restarting a non-existent or non-running service\n" +
+        "                   (restarting a non-existent or non-running " +
+        "service\n" +
         "                    should have no output and return 0)\n" +
         "  -R               Show the system service restart command\n" +
-        "  -v [$PATTERN]    echo NEWDOMAIN, NEWSEARCH and NEWNS variables to\n" +
+        "  -v [$PATTERN]    echo NEWDOMAIN, NEWSEARCH and NEWNS variables " +
+        "to\n" +
         "  \t\t   the console\n" +
         "  -V [$PATTERN]    Same as -v, but only uses configuration in\n" +
         "                   /etc/resolvconf.conf"
@@ -54,10 +62,12 @@ fn newResolver(shown String) resolverState {
         settings = readSettings("/etc/resolvconf.conf")
         interfaceOrder = setting(settings, "interface_order", interfaceOrder)
     }
-    if !isRegularFile("/etc/resolvconf.conf") && isDirectoryPath("/etc/resolvconf") {
+    if !isRegularFile("/etc/resolvconf.conf") &&
+        isDirectoryPath("/etc/resolvconf") {
         sysConfDir = "/etc/resolvconf"
         if isRegularFile("/etc/resolvconf/interface-order") {
-            const order = fs.ReadTextSync("/etc/resolvconf/interface-order", 65536) else {
+            const order = fs.ReadTextSync("/etc/resolvconf/interface-order",
+                65536) else {
                 return newResolver(shown)
             }
             interfaceOrder = Chomped(order)
@@ -69,9 +79,12 @@ fn newResolver(shown String) resolverState {
     }
     resolverState {
         shown = text.Copy(shown)
-        localNameservers = setting(settings, "local_nameservers", "127.* 0.0.0.0 255.255.255.255 ::1")
-        dynamicOrder = setting(settings, "dynamic_order", "tap[0-9]* tun[0-9]* vpn vpn[0-9]* wg[0-9]* ppp[0-9]* ippp[0-9]*")
-        nameServerBlacklist = setting(settings, "name_server_blacklist", "0.0.0.0")
+        localNameservers = setting(settings, "local_nameservers",
+            "127.* 0.0.0.0 255.255.255.255 ::1")
+        dynamicOrder = setting(settings, "dynamic_order",
+            "tap[0-9]* tun[0-9]* vpn vpn[0-9]* wg[0-9]* ppp[0-9]* ippp[0-9]*")
+        nameServerBlacklist = setting(settings, "name_server_blacklist",
+            "0.0.0.0")
         interfaceOrder = interfaceOrder
         settings = settings
         sysConfDir = sysConfDir
@@ -103,7 +116,8 @@ struct resolvRequest {
 }
 
 fn optionTakesArgument(option String) bool {
-    option == "a" || option == "C" || option == "c" || option == "d" || option == "m"
+    option == "a" || option == "C" || option == "c" || option == "d" ||
+        option == "m"
 }
 
 fn knownOption(option String) bool {
@@ -144,7 +158,8 @@ fn readResolvOptions(&resolver resolverState, given texts.List) resolvRequest {
                 }
                 if argument == "" {
                     if index >= given.Len() {
-                        errorLine(resolver.shown + ": option requires an argument -- " + option)
+                        errorLine(resolver.shown +
+                            ": option requires an argument -- " + option)
                         request.stop = 1
                         return request
                     }
@@ -163,7 +178,12 @@ fn readResolvOptions(&resolver resolverState, given texts.List) resolvRequest {
     request
 }
 
-fn applyOption(&resolver resolverState, &request resolvRequest, option String, argument String) void {
+fn applyOption(
+    &resolver resolverState,
+    &request resolvRequest,
+    option String,
+    argument String
+) void {
     if option == "f" {
         resolver.force = true
         return
@@ -227,16 +247,22 @@ fn resolvConf(shown String, given texts.List) i32 {
     if verb == "l" || verb == "i" {
         resolver.allInterfaces = true
         const listing = listResolv(resolver, verb == "i", arguments)
+        // A closed standard output leaves nobody to tell about the failure.
         discard io.WriteStdoutText(listing.output)
         return listing.code
     }
-    if verb == "r" || verb == "R" return restartRequest(resolver, verb, arguments)
+    if verb == "r" || verb == "R" {
+        return restartRequest(resolver, verb, arguments)
+    }
     if verb == "v" || request.configurationOnly {
-        printVars(makeVars(resolver, request.interfaceName, request.configurationOnly))
+        printVars(makeVars(resolver, request.interfaceName,
+                request.configurationOnly))
         return 0
     }
     if verb == "a" || verb == "d" || verb == "C" || verb == "c" {
-        if request.interfaceName == "" return errorExit("Interface not specified")
+        if request.interfaceName == "" {
+            return errorExit("Interface not specified")
+        }
     }
     if verb != "a" && verb != "d" && verb != "C" && verb != "c" && verb != "u" {
         if verb != "" && verb != "h" {
@@ -267,7 +293,9 @@ fn refusedInterfaceName(name String) String {
     while index < inside.Len() {
         const piece = inside.At(index)
         index += 1
-        if text.Contains(name, piece) return piece + " not allowed in interface name"
+        if text.Contains(name, piece) {
+            return piece + " not allowed in interface name"
+        }
     }
     var leading = list(".")
     leading.Append("-")
@@ -276,7 +304,9 @@ fn refusedInterfaceName(name String) String {
     while index < leading.Len() {
         const piece = leading.At(index)
         index += 1
-        if text.StartsWith(name, piece) return piece + " not allowed at start of interface name"
+        if text.StartsWith(name, piece) {
+            return piece + " not allowed at start of interface name"
+        }
     }
     ""
 }
@@ -301,7 +331,8 @@ fn makeConfigDirectories(paths texts.List) i32 {
         if path == "" continue
         const parts = texts.Split(path, 47)
         if parts.Len() < 2 continue
-        const directory = texts.Slice(path, 0, text.ByteLen(path) - text.ByteLen(parts.At(parts.Len() - 1)) - 1)
+        const directory = texts.Slice(path, 0,
+            text.ByteLen(path) - text.ByteLen(parts.At(parts.Len() - 1)) - 1)
         if directory == "" || isDirectoryPath(directory) continue
         if !sysfiles.MakeDirectories(directory) return 1
     }

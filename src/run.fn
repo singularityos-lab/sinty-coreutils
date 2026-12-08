@@ -8,18 +8,22 @@ import std.text
 import texts
 
 fn out(line String) void {
+    // A closed standard stream leaves nobody to tell about the failure.
     discard io.WriteStdoutText(line + "\n")
 }
 
 fn errorLine(line String) void {
+    // A closed standard stream leaves nobody to tell about the failure.
     discard io.WriteStderrText(line + "\n")
 }
 
 fn outText(value String) void {
+    // A closed standard stream leaves nobody to tell about the failure.
     discard io.WriteStdoutText(value)
 }
 
 fn errorText(value String) void {
+    // A closed standard stream leaves nobody to tell about the failure.
     discard io.WriteStderrText(value)
 }
 
@@ -45,7 +49,10 @@ fn joined(first texts.List, second texts.List) texts.List {
 }
 
 // A program found on the search path, ready to take arguments.
-fn command(name String, arguments texts.List) Result<own process.Command, String> {
+fn command(
+    name String,
+    arguments texts.List
+) Result<own process.Command, String> {
     var path = text.Copy(name)
     if !text.Contains(name, "/") {
         path = linux.FindProgram(name)
@@ -170,7 +177,15 @@ fn bytesAfter(first String, second String) bool {
 fn replaceFirst(value String, part String, replacement String) String {
     const found = text.Find(value, part)
     match found {
-        Some(at): texts.Slice(value, 0, at) + replacement + texts.Slice(value, at + text.ByteLen(part), text.ByteLen(value))
+        Some(at): texts.Slice(value, 0, at) + replacement + texts.Slice(value,
+            at + text.ByteLen(part), text.ByteLen(value))
         None: text.Copy(value)
     }
+}
+
+// Adds text to a builder, which grows as needed and fails only when memory
+// runs out.
+fn put(&builder text.Builder, value String) void {
+    // Running out of memory ends the program before this matters.
+    discard builder.Write(value)
 }

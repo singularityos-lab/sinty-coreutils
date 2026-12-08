@@ -52,11 +52,17 @@ fn splitCompressed(name String, shown String) Result<packedTool, String> {
 
 // Runs a tool for compressed files, or -1 when the name is not one.
 fn compressedTool(name String, shown String, given texts.List) i32 {
-    if name == "gunzip" return gzipFront(gunzipUsage(), gunzipVersion(), shown, list("-d"), given)
-    if name == "uncompress" {
-        return gzipFront(uncompressUsage(), uncompressVersion(), shown, list("-d"), given)
+    if name == "gunzip" {
+        return gzipFront(gunzipUsage(), gunzipVersion(), shown, list("-d"),
+            given)
     }
-    if name == "zcat" return gzipFront(zcatUsage(), zcatVersion(), shown, list("-cd"), given)
+    if name == "uncompress" {
+        return gzipFront(uncompressUsage(), uncompressVersion(), shown,
+            list("-d"), given)
+    }
+    if name == "zcat" {
+        return gzipFront(zcatUsage(), zcatVersion(), shown, list("-cd"), given)
+    }
     const tool = splitCompressed(name, shown) else {
         return -1
     }
@@ -68,7 +74,9 @@ fn compressedOperation(tool packedTool, given texts.List) i32 {
     if operation == "grep" || operation == "egrep" || operation == "fgrep" {
         return compressedGrep(tool, given)
     }
-    if operation == "cmp" || operation == "diff" return compressedDiff(tool, given)
+    if operation == "cmp" || operation == "diff" {
+        return compressedDiff(tool, given)
+    }
     compressedPager(tool, given)
 }
 
@@ -77,7 +85,13 @@ fn printUsage(value String, name String) void {
 }
 
 // gunzip, uncompress and zcat: gzip itself after --help and --version.
-fn gzipFront(usage String, version String, name String, first texts.List, given texts.List) i32 {
+fn gzipFront(
+    usage String,
+    version String,
+    name String,
+    first texts.List,
+    given texts.List
+) i32 {
     if given.Len() > 0 && given.At(0) == "--help" {
         printUsage(usage, name)
         return 0
@@ -94,7 +108,8 @@ fn gzipFront(usage String, version String, name String, first texts.List, given 
 fn decompressor(family String, file String) texts.List {
     var made = texts.NewList()
     if file != "-" {
-        if hasCompressedSuffix(file, "gz") || endsWithAny(file, "-z .z -Z .Z _z .tgz .taz") {
+        if hasCompressedSuffix(file, "gz") || endsWithAny(file,
+            "-z .z -Z .Z _z .tgz .taz") {
             made.Append("gzip")
             made.Append("-cdfq")
             return made
@@ -178,7 +193,8 @@ fn decompressInto(
     var decompress = decompressor(family, file)
     decompress.Append("--")
     decompress.Append(text.Copy(file))
-    const program = texts.Slice(decompress.At(0), 0, text.ByteLen(decompress.At(0)))
+    const program = texts.Slice(decompress.At(0), 0,
+        text.ByteLen(decompress.At(0)))
     const producerMade = command(program, tail(decompress))
     match producerMade {
         Ok(producer): consumeFrom($producer, consumer, output)
@@ -202,8 +218,11 @@ fn consumeFrom(
             var first = producer
             var second = reader
             if output != "" {
+                const target = process.FileRedirection {
+                    Path = text.Copy(output)
+                }
                 second.SetRedirections(process.Redirections {
-                    Stdout = process.FileRedirection { Path = text.Copy(output) }
+                    Stdout = target
                 }) else {
                     return process.PipeStatus { Producer = 2 Consumer = 2 }
                 }
@@ -232,8 +251,11 @@ fn tail(all texts.List) texts.List {
 
 // The grep options that take the next argument when written alone.
 fn takesArgument(option String) bool {
-    if option == "-A" || option == "-B" || option == "-C" || option == "-D" return true
-    if option == "-X" || option == "-d" || option == "-e" || option == "-f" || option == "-m" {
+    if option == "-A" || option == "-B" || option == "-C" || option == "-D" {
+        return true
+    }
+    if option == "-X" || option == "-d" || option == "-e" || option == "-f" ||
+        option == "-m" {
         return true
     }
     if option == "--file" return true
@@ -245,11 +267,13 @@ fn takesArgument(option String) bool {
 // Whether a short option cluster such as -in must be split: its first
 // letter takes no argument and more letters follow.
 fn clustered(option String) bool {
-    if text.ByteLen(option) < 3 || !text.StartsWith(option, "-") || text.StartsWith(option, "--") {
+    if text.ByteLen(option) < 3 || !text.StartsWith(option, "-") ||
+        text.StartsWith(option, "--") {
         return false
     }
     const first = texts.ByteAt(option, 1)
-    if !text.Contains("0123456789EFGHIKLPRTUVZabchilnoqrsuvwxyz", texts.FromCode(first)) {
+    if !text.Contains("0123456789EFGHIKLPRTUVZabchilnoqrsuvwxyz",
+        texts.FromCode(first)) {
         return false
     }
     var index u64 = 2
@@ -274,7 +298,8 @@ fn clusterHead(option String) u64 {
 }
 
 fn unsupportedGrepOption(option String) bool {
-    if option == "-d" || option == "-r" || option == "-R" || option == "-z" || option == "-Z" {
+    if option == "-d" || option == "-r" || option == "-R" || option == "-z" ||
+        option == "-Z" {
         return true
     }
     text.StartsWith(option, "--di") || text.StartsWith(option, "--exc") ||
@@ -301,7 +326,8 @@ struct grepRequest {
 
 fn grepHelp(tool packedTool) String {
     if tool.family == "xz" || tool.family == "lz" {
-        return texts.Replace(texts.Replace(xzgrepUsage(), "${0##*/}", tool.name), "$0", tool.shown)
+        return texts.Replace(texts.Replace(xzgrepUsage(), "${0##*/}",
+                tool.name), "$0", tool.shown)
     }
     texts.Replace(zgrepUsage(), "$0", tool.shown)
 }
@@ -371,7 +397,8 @@ fn readGrepOptions(tool packedTool, given texts.List) grepRequest {
         }
         if takesArgument(option) {
             if at >= given.Len() {
-                errorLine(tool.shown + ": " + option + " option requires an argument")
+                errorLine(tool.shown + ": " + option +
+                    " option requires an argument")
                 request.stop = 2
                 return request
             }
@@ -379,7 +406,8 @@ fn readGrepOptions(tool packedTool, given texts.List) grepRequest {
             hasArgument = true
             at += 1
         }
-        if text.StartsWith(option, "-f") && option != "-f" && !text.StartsWith(option, "--") {
+        if text.StartsWith(option, "-f") && option != "-f" &&
+            !text.StartsWith(option, "--") {
             argument = texts.Slice(option, 2, text.ByteLen(option))
             hasArgument = true
             option = "-f"
@@ -514,7 +542,8 @@ fn compressedGrep(tool packedTool, given texts.List) i32 {
     var arguments = cloned(request.arguments)
     if !request.havePattern {
         if operands.Len() == 0 {
-            errorLine(tool.shown + ": missing pattern; try `" + tool.shown + " --help' for help")
+            errorLine(tool.shown + ": missing pattern; try `" + tool.shown +
+                " --help' for help")
             return 2
         }
         arguments.Append("--")

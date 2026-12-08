@@ -50,7 +50,12 @@ fn exitCode(process i32) i32 {
 // Compares two compressed files the way zdiff does when the system has
 // /dev/fd: the first file's contents arrive on descriptor 5, the second's
 // on standard input, and the comparer reads /dev/fd/5 and -.
-fn compareTwoPacked(family String, compare texts.List, first String, second String) i32 {
+fn compareTwoPacked(
+    family String,
+    compare texts.List,
+    first String,
+    second String
+) i32 {
     var program = cloned(compare)
     program.Append("/dev/fd/5")
     program.Append("-")
@@ -72,7 +77,8 @@ fn compareTwoPacked(family String, compare texts.List, first String, second Stri
     if first == "-" {
         firstInput = 0
     }
-    const firstFeed = startDecompressor(family, first, firstPipe.Writer, firstInput)
+    const firstFeed = startDecompressor(family, first, firstPipe.Writer,
+        firstInput)
     const secondFeed = startDecompressor(family, second, secondPipe.Writer, -1)
     linux.CloseDescriptor(firstPipe.Writer)
     linux.CloseDescriptor(secondPipe.Writer)
@@ -82,8 +88,14 @@ fn compareTwoPacked(family String, compare texts.List, first String, second Stri
         return 2
     }
     if comparer == 0 {
-        discard linux.DuplicateOnto(secondPipe.Reader, 0)
-        discard linux.DuplicateOnto(firstPipe.Reader, 5)
+        linux.DuplicateOnto(secondPipe.Reader, 0) else {
+            linux.ExitNow(126)
+            return 126
+        }
+        linux.DuplicateOnto(firstPipe.Reader, 5) else {
+            linux.ExitNow(126)
+            return 126
+        }
         if secondPipe.Reader != 5 {
             linux.CloseDescriptor(secondPipe.Reader)
         }

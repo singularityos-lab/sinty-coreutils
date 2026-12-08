@@ -58,10 +58,13 @@ fn newCopyId(program String) copyIdState {
 
 fn copyIdUsage(&copy copyIdState) void {
     errorText("Usage: " + copy.program +
-        " [-h|-?|-f|-n|-s|-x] [-i [identity_file]] [-t target_path] [-F ssh_config] [[-o ssh_option] ...] [-p port] [user@]hostname\n")
-    errorText("\t-f: force mode -- copy keys without trying to check if they are already installed\n")
+        " [-h|-?|-f|-n|-s|-x] [-i [identity_file]] [-t target_path] [-F " +
+        "ssh_config] [[-o ssh_option] ...] [-p port] [user@]hostname\n")
+    errorText("\t-f: force mode -- copy keys without trying to check if " +
+        "they are already installed\n")
     errorText("\t-n: dry run    -- no keys are actually copied\n")
-    errorText("\t-s: use sftp   -- use sftp instead of executing remote-commands. Can be useful if the remote only allows sftp\n")
+    errorText("\t-s: use sftp   -- use sftp instead of executing " +
+        "remote-commands. Can be useful if the remote only allows sftp\n")
     errorText("\t-x: debug      -- enables -x in this shell, for debugging\n")
     errorText("\t-h|-?: print this help\n")
     copy.stop = 1
@@ -98,12 +101,16 @@ fn defaultPublicFile() String {
     while index < names.Len() {
         const name = names.At(index)
         index += 1
-        if !text.StartsWith(name, "id") || !text.EndsWith(name, ".pub") || text.EndsWith(name, "-cert.pub") continue
+        if !text.StartsWith(name, "id") || !text.EndsWith(name, ".pub") ||
+            text.EndsWith(name, "-cert.pub") {
+            continue
+        }
         const path = directory + "/" + name
         const modified = fs.Modified(path) else {
             continue
         }
-        if best == "" || modified > newest || (modified == newest && bytesAfter(best, path)) {
+        if best == "" || modified > newest || (modified == newest &&
+            bytesAfter(best, path)) {
             best = text.Copy(path)
             newest = modified
         }
@@ -147,10 +154,13 @@ fn useIdFile(&copy copyIdState, given String) void {
             Err(why): {
                 var message = shellError(why)
                 if file == copy.privateFile {
-                    message = message + "\n\t(to install the contents of '" + publicFile +
+                    message = message + "\n\t(to install the contents of '" +
+                        publicFile +
                         "' anyway, look at the -f option)"
                 }
-                errorText("\n" + copy.program + ": ERROR: failed to open ID file '" + file + "': " + message + "\n")
+                errorText("\n" + copy.program +
+                    ": ERROR: failed to open ID file '" + file + "': " +
+                    message + "\n")
                 copy.stop = 1
                 return
             }
@@ -165,7 +175,8 @@ fn optionTakesValue(option String) bool {
 }
 
 fn knownFlag(option String) bool {
-    option == "i" || option == "f" || option == "n" || option == "s" || option == "x" || option == "h" ||
+    option == "i" || option == "f" || option == "n" || option == "s" ||
+        option == "x" || option == "h" ||
         option == "?" || optionTakesValue(option)
 }
 
@@ -190,7 +201,8 @@ fn applyValue(&copy copyIdState, option String, value String) void {
     if copy.shownOptions != "" {
         copy.shownOptions = copy.shownOptions + " "
     }
-    copy.shownOptions = copy.shownOptions + "-" + option + " " + singleQuoted(value)
+    copy.shownOptions = copy.shownOptions + "-" + option + " " +
+        singleQuoted(value)
 }
 
 fn applyFlag(&copy copyIdState, option String) void {
@@ -218,7 +230,8 @@ fn applyFlag(&copy copyIdState, option String) void {
 // like a key file is refused as a hostname.
 fn identityOption(&copy copyIdState, given texts.List, at i32, last bool) i32 {
     if copy.seenIdentity {
-        errorText("\n" + copy.program + ": ERROR: -i option must not be specified more than once\n\n")
+        errorText("\n" + copy.program +
+            ": ERROR: -i option must not be specified more than once\n\n")
         copyIdUsage(&copy)
         return at
     }
@@ -231,8 +244,10 @@ fn identityOption(&copy copyIdState, given texts.List, at i32, last bool) i32 {
             following = text.Copy(given.At(at + 1))
         }
         if at + 2 == given.Len() {
-            if readable(following) && holdsIgnoringCase(contentOrEmpty(following), "ssh") {
-                errorText("\n" + copy.program + ": ERROR: Missing hostname. Use \"-i -- " + following +
+            if readable(following) &&
+                holdsIgnoringCase(contentOrEmpty(following), "ssh") {
+                errorText("\n" + copy.program +
+                    ": ERROR: Missing hostname. Use \"-i -- " + following +
                     "\" if you really mean to use this as the hostname\n\n")
                 copyIdUsage(&copy)
                 return at
@@ -264,7 +279,8 @@ fn copyIdOptions(&copy copyIdState, given texts.List) i32 {
             const option = texts.Slice(word, position, position + 1)
             position += 1
             if option == "i" {
-                consumed = identityOption(&copy, given, at, position == text.ByteLen(word)) + 1
+                consumed = identityOption(&copy, given, at,
+                    position == text.ByteLen(word)) + 1
                 if copy.stop >= 0 return at
                 continue
             }
@@ -273,7 +289,8 @@ fn copyIdOptions(&copy copyIdState, given texts.List) i32 {
                 position = text.ByteLen(word)
                 if value == "" {
                     if at + 1 >= given.Len() {
-                        errorLine(copy.program + ": option requires an argument -- " + option)
+                        errorLine(copy.program +
+                            ": option requires an argument -- " + option)
                         copyIdUsage(&copy)
                         return at
                     }
@@ -306,6 +323,7 @@ fn identities(copy copyIdState) String {
     agent.Append("-L")
     const found = standardOutput(agent, scratch)
     if copy.scratch == "" {
+        // A leftover private scratch directory is harmless.
         discard fs.RemoveTree(scratch, 16, 2)
     }
     text.Copy(found.output)
@@ -319,6 +337,7 @@ fn scratchDirectoryFallback() String {
     const made = fs.CreateTempDirectory(directory, "ssh-copy-id.") else {
         return directory
     }
+    // The directory is created private; this only repeats the chmod.
     discard linux.ChangeMode(made, 448)
     made
 }
@@ -363,7 +382,9 @@ fn sshCopyId(shown String, given texts.List) i32 {
         return copy.stop
     }
     if rest != 1 {
-        errorText(copy.program + ": ERROR: Too many arguments.  Expecting a target hostname, got: \n\n")
+        errorText(copy.program +
+            ": ERROR: Too many arguments.  Expecting a target hostname, " +
+            "got: \n\n")
         copyIdUsage(&copy)
         return copy.stop
     }
@@ -389,7 +410,8 @@ fn sshCopyId(shown String, given texts.List) i32 {
             if copy.stop >= 0 return copy.stop
         }
     }
-    errorLine(copy.program + ": INFO: Source of key(s) to be installed: " + shownSource(copy))
+    errorLine(copy.program + ": INFO: Source of key(s) to be installed: " +
+        shownSource(copy))
     if withoutTrailingNewlines(identities(copy)) == "" {
         errorLine(copy.program + ": ERROR: No identities found")
         return 1
@@ -398,14 +420,18 @@ fn sshCopyId(shown String, given texts.List) i32 {
     const made = fs.CreateTempDirectory(home + "/.ssh", "ssh-copy-id.") else {
         errorLine("mktemp: failed to create directory via template '" + home +
             "/.ssh/ssh-copy-id.XXXXXXXXXX': No such file or directory")
-        errorLine(copy.program + ": ERROR: failed to create required temporary directory under ~/.ssh (HOME=\"" +
+        errorLine(copy.program +
+            ": ERROR: failed to create required temporary directory under " +
+            "~/.ssh (HOME=\"" +
             home + "\")")
         return 1
     }
     copy.scratch = text.Copy(made)
+    // The directory is created private; this only repeats the chmod.
     discard linux.ChangeMode(copy.scratch, 448)
     const code = copyIdWork(&copy)
     closeControl(&copy)
+    // Nothing is left to do if the scratch directory cannot be removed.
     discard fs.RemoveTree(copy.scratch, 4096, 8)
     code
 }

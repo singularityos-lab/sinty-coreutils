@@ -23,7 +23,10 @@ struct resolverState {
 }
 
 fn copySettings(settings shellSettings) shellSettings {
-    shellSettings { keys = cloned(settings.keys) values = cloned(settings.values) }
+    shellSettings {
+        keys = cloned(settings.keys)
+        values = cloned(settings.values)
+    }
 }
 
 fn copyResolver(resolver resolverState) resolverState {
@@ -116,7 +119,9 @@ fn isDeprecated(resolver resolverState, name String) bool {
     while index < entries.Len() {
         const entry = entries.At(index)
         index += 1
-        if isFileIn(deprecatedDir(resolver), entry) && globMatch(entry, name) return true
+        if isFileIn(deprecatedDir(resolver), entry) && globMatch(entry, name) {
+            return true
+        }
     }
     false
 }
@@ -251,11 +256,12 @@ fn orderedInterfaces(resolver resolverState) texts.List {
 // read does in the original.
 fn echoResolv(resolver resolverState, name String) Option<String> {
     if name == "" || !isFileIn(interfaceDir(resolver), name) return .None
-    const content = fs.ReadTextSync(interfaceDir(resolver) + "/" + name, 16777216) else {
+    const content = fs.ReadTextSync(interfaceDir(resolver) + "/" + name,
+        16777216) else {
         return .None
     }
     var builder = text.NewBuilder()
-    discard builder.Write("# resolv.conf from " + name + "\n")
+    put(&builder, "# resolv.conf from " + name + "\n")
     const lines = texts.Lines(content)
     var strip = true
     var index = 0
@@ -270,7 +276,7 @@ fn echoResolv(resolver resolverState, name String) Option<String> {
             continue
         }
         strip = false
-        discard builder.Write(line + "\n")
+        put(&builder, line + "\n")
     }
     const made = builder.Finish() else {
         return .None
@@ -286,9 +292,11 @@ struct listingResult {
 
 fn interfaceAllowed(resolver resolverState, name String) bool {
     if resolver.allInterfaces return true
-    const allowed = texts.Fields(setting(resolver.settings, "allow_interfaces", ""))
+    const allowed = texts.Fields(setting(resolver.settings, "allow_interfaces",
+            ""))
     if allowed.Len() > 0 && !allowed.Contains(name) return false
-    const denied = texts.Fields(setting(resolver.settings, "deny_interfaces", ""))
+    const denied = texts.Fields(setting(resolver.settings, "deny_interfaces",
+            ""))
     !denied.Contains(name)
 }
 
@@ -298,12 +306,15 @@ fn exclusiveActive(resolver resolverState) bool {
     if !truthy(resolver.exclusive) return false
     const name = exclusiveInterface(resolver)
     if name == "" return true
-    const inclusive = expandedInterfaces(resolver, setting(resolver.settings, "inclusive_interfaces", ""))
+    const inclusive = expandedInterfaces(resolver, setting(resolver.settings,
+            "inclusive_interfaces", ""))
     var index = 0
     while index < inclusive.Len() {
         const candidate = inclusive.At(index)
         index += 1
-        if isFileIn(interfaceDir(resolver), candidate) && candidate == name return false
+        if isFileIn(interfaceDir(resolver), candidate) && candidate == name {
+            return false
+        }
     }
     true
 }
@@ -319,8 +330,14 @@ fn listedInterfaces(resolver resolverState, patterns String) texts.List {
     orderedInterfaces(resolver)
 }
 
-fn listResolv(resolver resolverState, interfacesOnly bool, patterns String) listingResult {
-    if !isDirectoryPath(interfaceDir(resolver)) return listingResult { code = 0 output = "" }
+fn listResolv(
+    resolver resolverState,
+    interfacesOnly bool,
+    patterns String
+) listingResult {
+    if !isDirectoryPath(interfaceDir(resolver)) {
+        return listingResult { code = 0 output = "" }
+    }
     const report = patterns != "" && !resolver.force
     var code i32 = 0
     if exclusiveActive(resolver) || patterns != "" {
@@ -341,7 +358,7 @@ fn listResolv(resolver resolverState, interfacesOnly bool, patterns String) list
         }
         if !interfaceAllowed(resolver, name) continue
         if interfacesOnly {
-            discard builder.Write(name + " ")
+            put(&builder, name + " ")
             if code == 1 {
                 code = 0
             }
@@ -349,7 +366,7 @@ fn listResolv(resolver resolverState, interfacesOnly bool, patterns String) list
         }
         match echoResolv(resolver, name) {
             Some(block): {
-                discard builder.Write(block + "\n")
+                put(&builder, block + "\n")
                 if code == 1 {
                     code = 0
                 }
@@ -358,7 +375,7 @@ fn listResolv(resolver resolverState, interfacesOnly bool, patterns String) list
         }
     }
     if interfacesOnly {
-        discard builder.Write("\n")
+        put(&builder, "\n")
     }
     const output = builder.Finish() else {
         return listingResult { code = 2 output = "" }

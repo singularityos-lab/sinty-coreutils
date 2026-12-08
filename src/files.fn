@@ -14,7 +14,8 @@ fn readAll(path String) Result<String, String> {
 
 // Writes a text to a file, replacing it or adding to its end.
 fn writeText(path String, content String, append bool) bool {
-    var flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
+    var flags = linux.WriteOnlyFlag() | linux.CreateFlag() |
+        linux.TruncateFlag()
     if append {
         flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.AppendFlag()
     }
@@ -60,12 +61,14 @@ fn scratchFile(prefix String) String {
 
 fn removeScratch(path String) void {
     if path == "" return
+    // A file already gone is what removing it wants.
     discard fs.RemoveFile(path)
 }
 
 // Writes a whole file readable by everyone, as umask 022 leaves it.
 fn writeModeText(path String, content String) bool {
-    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() |
+        linux.TruncateFlag()
     const descriptor = linux.OpenFile(path, flags, 420) else {
         return false
     }
@@ -87,7 +90,8 @@ fn pathExists(path String) bool {
 
 // Writes a whole file only its owner can read, as umask 077 leaves it.
 fn writePrivateText(path String, content String) bool {
-    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
+    const flags = linux.WriteOnlyFlag() | linux.CreateFlag() |
+        linux.TruncateFlag()
     const descriptor = linux.OpenFile(path, flags, 384) else {
         return false
     }

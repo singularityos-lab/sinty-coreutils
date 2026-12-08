@@ -51,13 +51,15 @@ fn padRight(value String, width u64) String {
 // octal, otherwise decimal.
 fn integer(value String) u64 {
     if text.StartsWith(value, "0x") || text.StartsWith(value, "0X") {
-        const parsed = texts.ParseUnsigned(texts.Slice(value, 2, text.ByteLen(value)), 16, 64) else {
+        const parsed = texts.ParseUnsigned(texts.Slice(value, 2,
+                text.ByteLen(value)), 16, 64) else {
             return 0
         }
         return parsed
     }
     if text.ByteLen(value) > 1 && text.StartsWith(value, "0") {
-        const parsed = texts.ParseUnsigned(texts.Slice(value, 1, text.ByteLen(value)), 8, 64) else {
+        const parsed = texts.ParseUnsigned(texts.Slice(value, 1,
+                text.ByteLen(value)), 8, 64) else {
             return 0
         }
         return parsed
@@ -151,9 +153,11 @@ fn endpointLine(path String) String {
     }
     const packet = integer("0x" + sysValue(path, "wMaxPacketSize"))
     const size = (packet & 2047) * (1 + ((packet >> 11) & 3))
-    "E:  Ad=" + sysValue(path, "bEndpointAddress") + "(" + direction + ") Atr=" +
+    "E:  Ad=" + sysValue(path, "bEndpointAddress") + "(" + direction +
+        ") Atr=" +
         sysValue(path, "bmAttributes") + "(" + kind + ") MxPS=" +
-        padLeft(decimalText(size), 4, " ") + " Ivl=" + sysValue(path, "interval")
+        padLeft(decimalText(size), 4, " ") + " Ivl=" + sysValue(path,
+        "interval")
 }
 
 fn printInterface(path String) void {
@@ -229,16 +233,21 @@ fn printDevice(path String, parent String, level u64, count u64) void {
     }
     out("")
     out(
-        "T:  Bus=" + zeroField(bus, 2) + " Lev=" + padLeft(decimalText(level), 2, "0") +
-        " Prnt=" + zeroField(parent, 2) + " Port=" + padLeft(decimalText(port), 2, "0") +
-        " Cnt=" + padLeft(decimalText(count), 2, "0") + " Dev#=" + field(number, 3) +
+        "T:  Bus=" + zeroField(bus, 2) + " Lev=" + padLeft(decimalText(level),
+            2, "0") +
+        " Prnt=" + zeroField(parent, 2) + " Port=" + padLeft(decimalText(port),
+            2, "0") +
+        " Cnt=" + padLeft(decimalText(count), 2, "0") + " Dev#=" + field(number,
+            3) +
         " Spd=" + padRight(sysValue(path, "speed"), 4) + " MxCh=" +
         field(sysValue(path, "maxchild"), 2)
     )
     const deviceClass = sysValue(path, "bDeviceClass")
     out(
-        "D:  Ver=" + padLeft(sysValue(path, "version"), 5, " ") + " Cls=" + deviceClass +
-        "(" + classDecode(deviceClass) + ") Sub=" + sysValue(path, "bDeviceSubClass") +
+        "D:  Ver=" + padLeft(sysValue(path, "version"), 5, " ") + " Cls=" +
+        deviceClass +
+        "(" + classDecode(deviceClass) + ") Sub=" + sysValue(path,
+            "bDeviceSubClass") +
         " Prot=" + sysValue(path, "bDeviceProtocol") + " MxPS=" +
         field(sysValue(path, "bMaxPacketSize0"), 2) + " #Cfgs=" +
         field(sysValue(path, "bNumConfigurations"), 3)

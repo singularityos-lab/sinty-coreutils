@@ -57,10 +57,13 @@ fn isInterfaceName(name String) bool {
     while index < size {
         const byte = texts.ByteAt(name, index)
         index += 1
-        if (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) {
+        if (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) ||
+            (byte >= 97 && byte <= 122) {
             continue
         }
-        if byte == 95 || byte == 61 || byte == 43 || byte == 46 || byte == 45 continue
+        if byte == 95 || byte == 61 || byte == 43 || byte == 46 || byte == 45 {
+            continue
+        }
         return false
     }
     true
@@ -104,14 +107,17 @@ fn parseWgOptions(&wg wgQuickState, given String) i32 {
     }
     if !pathExists(file) return wgDie(wg, "`" + file + "' does not exist")
     const base = baseName(file)
-    if !text.EndsWith(base, ".conf") || !isInterfaceName(texts.Slice(base, 0, text.ByteLen(base) - 5)) {
-        return wgDie(wg, "The config file must be a valid interface name, followed by .conf")
+    if !text.EndsWith(base, ".conf") || !isInterfaceName(texts.Slice(base, 0,
+            text.ByteLen(base) - 5)) {
+        return wgDie(wg,
+            "The config file must be a valid interface name, followed by .conf")
     }
     const resolved = linux.ResolvePath(file) else {
         return wgDie(wg, "`" + file + "' does not exist")
     }
     wg.configFile = text.Copy(resolved)
-    const directory = texts.Slice(resolved, 0, text.ByteLen(resolved) - text.ByteLen(baseName(resolved)) - 1)
+    const directory = texts.Slice(resolved, 0,
+        text.ByteLen(resolved) - text.ByteLen(baseName(resolved)) - 1)
     if (permissionBits(resolved) & permissionBits(directory) & 7) != 0 {
         errorLine("Warning: `" + resolved + "' is world accessible")
     }
@@ -135,7 +141,8 @@ fn parseWgOptions(&wg wgQuickState, given String) i32 {
         var value = text.Copy(stripped)
         if pieces.Len() > 1 {
             key = text.Copy(pieces.At(0))
-            value = texts.Slice(stripped, text.ByteLen(pieces.At(0)) + 1, text.ByteLen(stripped))
+            value = texts.Slice(stripped, text.ByteLen(pieces.At(0)) + 1,
+                text.ByteLen(stripped))
         }
         key = trimBlanks(key)
         value = trimBlanks(value)
@@ -215,25 +222,39 @@ fn wgInterfaceKey(&wg wgQuickState, key String, value String) bool {
 }
 
 fn wgUsage(program String) void {
-    errorLine("Usage: " + program + " [ up | down | save | strip ] [ CONFIG_FILE | INTERFACE ]")
+    errorLine("Usage: " + program +
+        " [ up | down | save | strip ] [ CONFIG_FILE | INTERFACE ]")
     errorLine("")
-    errorLine("  CONFIG_FILE is a configuration file, whose filename is the interface name")
-    errorLine("  followed by `.conf'. Otherwise, INTERFACE is an interface name, with")
-    errorLine("  configuration found at /etc/wireguard/INTERFACE.conf. It is to be readable")
-    errorLine("  by wg(8)'s `setconf' sub-command, with the exception of the following additions")
-    errorLine("  to the [Interface] section, which are handled by " + program + ":")
+    errorLine("  CONFIG_FILE is a configuration file, whose filename is the " +
+        "interface name")
+    errorLine("  followed by `.conf'. Otherwise, INTERFACE is an interface " +
+        "name, with")
+    errorLine("  configuration found at /etc/wireguard/INTERFACE.conf. It " +
+        "is to be readable")
+    errorLine("  by wg(8)'s `setconf' sub-command, with the exception of " +
+        "the following additions")
+    errorLine("  to the [Interface] section, which are handled by " + program +
+        ":")
     errorLine("")
-    errorLine("  - Address: may be specified one or more times and contains one or more")
-    errorLine("    IP addresses (with an optional CIDR mask) to be set for the interface.")
+    errorLine("  - Address: may be specified one or more times and contains " +
+        "one or more")
+    errorLine("    IP addresses (with an optional CIDR mask) to be set for " +
+        "the interface.")
     errorLine("  - DNS: an optional DNS server to use while the device is up.")
-    errorLine("  - MTU: an optional MTU for the interface; if unspecified, auto-calculated.")
-    errorLine("  - Table: an optional routing table to which routes will be added; if")
-    errorLine("    unspecified or `auto', the default table is used. If `off', no routes")
+    errorLine("  - MTU: an optional MTU for the interface; if unspecified, " +
+        "auto-calculated.")
+    errorLine("  - Table: an optional routing table to which routes will be " +
+        "added; if")
+    errorLine("    unspecified or `auto', the default table is used. If " +
+        "`off', no routes")
     errorLine("    are added.")
-    errorLine("  - PreUp, PostUp, PreDown, PostDown: script snippets which will be executed")
-    errorLine("    by sh(1) at the corresponding phases of the link, most commonly used")
+    errorLine("  - PreUp, PostUp, PreDown, PostDown: script snippets which " +
+        "will be executed")
+    errorLine("    by sh(1) at the corresponding phases of the link, most " +
+        "commonly used")
     errorLine("    to configure DNS. The string `%i' is expanded to INTERFACE.")
-    errorLine("  - SaveConfig: if set to `true', the configuration is saved from the current")
+    errorLine("  - SaveConfig: if set to `true', the configuration is saved " +
+        "from the current")
     errorLine("    state of the interface upon shutdown.")
     errorLine("")
     errorLine("See wg-quick(8) for more info and examples.")

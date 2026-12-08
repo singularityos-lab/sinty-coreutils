@@ -16,7 +16,9 @@ fn addressOf(line String) String {
         index += 1
         if kind != "inet" && kind != "inet6" continue
         const parts = texts.Split(all.At(index), 47)
-        if parts.Len() == 2 && allDigits(parts.At(1)) return text.Copy(parts.At(0))
+        if parts.Len() == 2 && allDigits(parts.At(1)) {
+            return text.Copy(parts.At(0))
+        }
     }
     ""
 }
@@ -31,7 +33,8 @@ fn addDefault(&wg wgQuickState, network String) i32 {
             number += 1
         }
         table = decimalText(number)
-        const code = logged(words("wg set " + wg.interfaceName + " fwmark " + table))
+        const code = logged(words("wg set " + wg.interfaceName + " fwmark " +
+                table))
         if code != 0 return code
     }
     var family = "-4"
@@ -42,9 +45,11 @@ fn addDefault(&wg wgQuickState, network String) i32 {
         iptables = "ip6tables"
         pf = "ip6"
     }
-    var code = logged(words("ip " + family + " rule add not fwmark " + table + " table " + table))
+    var code = logged(words("ip " + family + " rule add not fwmark " + table +
+            " table " + table))
     if code != 0 return code
-    code = logged(words("ip " + family + " rule add table main suppress_prefixlength 0"))
+    code = logged(words("ip " + family +
+            " rule add table main suppress_prefixlength 0"))
     if code != 0 return code
     var route = list("ip")
     route.Append(text.Copy(family))
@@ -61,26 +66,36 @@ fn addDefault(&wg wgQuickState, network String) i32 {
     const nftable = "wg-quick-" + wg.interfaceName
     var restore = "*raw\n"
     var nft = "add table " + pf + " " + nftable + "\n"
-    nft = nft + "add chain " + pf + " " + nftable + " preraw { type filter hook prerouting priority -300; }\n"
-    nft = nft + "add chain " + pf + " " + nftable + " premangle { type filter hook prerouting priority -150; }\n"
-    nft = nft + "add chain " + pf + " " + nftable + " postmangle { type filter hook postrouting priority -150; }\n"
-    const addresses = texts.Lines(capturedText("ip -o " + family + " addr show dev " + wg.interfaceName))
+    nft = nft + "add chain " + pf + " " + nftable +
+        " preraw { type filter hook prerouting priority -300; }\n"
+    nft = nft + "add chain " + pf + " " + nftable +
+        " premangle { type filter hook prerouting priority -150; }\n"
+    nft = nft + "add chain " + pf + " " + nftable +
+        " postmangle { type filter hook postrouting priority -150; }\n"
+    const addresses = texts.Lines(capturedText("ip -o " + family +
+            " addr show dev " + wg.interfaceName))
     var index = 0
     while index < addresses.Len() {
         const address = addressOf(addresses.At(index))
         index += 1
         if address == "" continue
-        restore = restore + "-I PREROUTING ! -i " + wg.interfaceName + " -d " + address +
+        restore = restore + "-I PREROUTING ! -i " + wg.interfaceName + " -d " +
+            address +
             " -m addrtype ! --src-type LOCAL -j DROP " + marker + "\n"
-        nft = nft + "add rule " + pf + " " + nftable + " preraw iifname != \"" + wg.interfaceName +
+        nft = nft + "add rule " + pf + " " + nftable + " preraw iifname != \"" +
+            wg.interfaceName +
             "\" " + pf + " daddr " + address + " fib saddr type != local drop\n"
     }
-    restore = restore + "COMMIT\n*mangle\n-I POSTROUTING -m mark --mark " + table +
-        " -p udp -j CONNMARK --save-mark " + marker + "\n-I PREROUTING -p udp -j CONNMARK --restore-mark " +
+    restore = restore + "COMMIT\n*mangle\n-I POSTROUTING -m mark --mark " +
+        table +
+        " -p udp -j CONNMARK --save-mark " + marker +
+        "\n-I PREROUTING -p udp -j CONNMARK --restore-mark " +
         marker + "\nCOMMIT\n"
-    nft = nft + "add rule " + pf + " " + nftable + " postmangle meta l4proto udp mark " + table +
+    nft = nft + "add rule " + pf + " " + nftable +
+        " postmangle meta l4proto udp mark " + table +
         " ct mark set mark \n"
-    nft = nft + "add rule " + pf + " " + nftable + " premangle meta l4proto udp meta mark set ct mark \n"
+    nft = nft + "add rule " + pf + " " + nftable +
+        " premangle meta l4proto udp meta mark set ct mark \n"
     if family == "-4" {
         code = logged(words("sysctl -q net.ipv4.conf.all.src_valid_mark=1"))
         if code != 0 return code
@@ -139,7 +154,8 @@ fn removeIptablesRules(wg wgQuickState, tool String) i32 {
         if !text.StartsWith(line, "*") && line != "COMMIT" && !rule continue
         if text.StartsWith(line, "-A") {
             found = true
-            restore = restore + "-D" + texts.Slice(line, 2, text.ByteLen(line)) + "\n"
+            restore = restore + "-D" + texts.Slice(line, 2,
+                text.ByteLen(line)) + "\n"
             continue
         }
         restore = restore + line + "\n"
@@ -173,7 +189,8 @@ fn deleteInterface(wg wgQuickState) i32 {
         if code != 0 return code
     }
     const table = fwmark(wg)
-    if (wg.table == "" || wg.table == "auto") && table != "" && routesEverything(wg) {
+    if (wg.table == "" || wg.table == "auto") && table != "" &&
+        routesEverything(wg) {
         var families = list("-4")
         families.Append("-6")
         var f = 0
@@ -181,11 +198,14 @@ fn deleteInterface(wg wgQuickState) i32 {
             const family = families.At(f)
             f += 1
             while ruleListed(family, "lookup " + table) {
-                const code = logged(words("ip " + family + " rule delete table " + table))
+                const code = logged(words("ip " + family +
+                        " rule delete table " + table))
                 if code != 0 return code
             }
-            while ruleListed(family, "from all lookup main suppress_prefixlength 0") {
-                const code = logged(words("ip " + family + " rule delete table main suppress_prefixlength 0"))
+            while ruleListed(family,
+                "from all lookup main suppress_prefixlength 0") {
+                const code = logged(words("ip " + family +
+                        " rule delete table main suppress_prefixlength 0"))
                 if code != 0 return code
             }
         }

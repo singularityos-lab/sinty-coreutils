@@ -21,7 +21,8 @@ fn userDirsValue(file String, key String) Option<String> {
         index += 1
         if !text.StartsWith(line, key + "=") continue
         var value = texts.Slice(line, text.ByteLen(key) + 1, text.ByteLen(line))
-        if text.StartsWith(value, "\"") && text.EndsWith(value, "\"") && text.ByteLen(value) >= 2 {
+        if text.StartsWith(value, "\"") && text.EndsWith(value, "\"") &&
+            text.ByteLen(value) >= 2 {
             value = texts.Slice(value, 1, text.ByteLen(value) - 1)
         }
         value = texts.Replace(value, "${HOME}", home())

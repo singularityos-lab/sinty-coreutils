@@ -13,6 +13,7 @@ fn writeMarker(path String) bool {
 }
 
 fn removePath(path String) void {
+    // A file already gone is what removing it wants.
     discard fs.RemoveFile(path)
 }
 
@@ -24,7 +25,8 @@ fn takeLock(resolver resolverState) bool {
     var noPids = 5
     while true {
         if madeDirectory(lock) {
-            discard writeText(lock + "/pid", decimalText(u64.From(linux.Process())) + "\n", false)
+            discard writeText(lock + "/pid",
+                decimalText(u64.From(linux.Process())) + "\n", false)
             return true
         }
         const pid = Chomped(contentOrEmpty(lock + "/pid"))
@@ -69,6 +71,7 @@ fn madeDirectory(path String) bool {
 }
 
 fn removeTree(path String) void {
+    // A tree already gone is what removing it wants.
     discard fs.RemoveTree(path, 1048576, 128)
 }
 
@@ -86,13 +89,20 @@ fn ensureDirectory(path String) bool {
 
 // -a, -d, -C, -c and -u: changes the state, then runs the subscribers when
 // anything changed.
-fn changeState(resolver resolverState, verb String, name String, arguments String) i32 {
-    if !isDirectoryPath(resolver.varDir) && !sysfiles.MakeDirectories(resolver.varDir) {
+fn changeState(
+    resolver resolverState,
+    verb String,
+    name String,
+    arguments String
+) i32 {
+    if !isDirectoryPath(resolver.varDir) &&
+        !sysfiles.MakeDirectories(resolver.varDir) {
         return errorExit("Failed to create needed directory " + resolver.varDir)
     }
     if !isDirectoryPath(interfaceDir(resolver)) {
         if !sysfiles.MakeDirectories(interfaceDir(resolver)) {
-            return errorExit("Failed to create needed directory " + interfaceDir(resolver))
+            return errorExit("Failed to create needed directory " +
+                interfaceDir(resolver))
         }
         if verb == "d" {
             if resolver.force return 0
@@ -105,7 +115,9 @@ fn changeState(resolver resolverState, verb String, name String, arguments Strin
             return 1
         }
     }
-    if !linux.Writable(resolver.varDir) return errorExit("Cannot write to " + lockDir(resolver))
+    if !linux.Writable(resolver.varDir) {
+        return errorExit("Cannot write to " + lockDir(resolver))
+    }
     var resolv = ""
     if verb == "a" {
         const typed = io.ReadStdinBytes(16777216) else {
@@ -343,7 +355,8 @@ fn runSubscribers(resolver resolverState, verb String, name String) i32 {
         const key = others.At(index)
         index += 1
         if setting(resolver.settings, key, "") != "" {
-            errorLine(resolver.shown + ": " + key + " is set, but that subscriber is not available")
+            errorLine(resolver.shown + ": " + key +
+                " is set, but that subscriber is not available")
             code += 1
         }
     }

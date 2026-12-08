@@ -81,11 +81,13 @@ fn gameModeList() i32 {
         return 1
     }
     const proc = fs.IsDirectory("/proc") else {
-        errorLine("ERROR: /proc filesystem missing.  We do not appear to be running on Linux.")
+        errorLine("ERROR: /proc filesystem missing.  We do not appear to be " +
+            "running on Linux.")
         return 1
     }
     if !proc {
-        errorLine("ERROR: /proc filesystem missing.  We do not appear to be running on Linux.")
+        errorLine("ERROR: /proc filesystem missing.  We do not appear to be " +
+            "running on Linux.")
         return 1
     }
     var owner u32 = 4294967295
@@ -94,7 +96,8 @@ fn gameModeList() i32 {
             owner = id
         }
         None: {
-            errorLine("find: invalid user name or UID argument to -user: ‘" + user + "’")
+            errorLine("find: invalid user name or UID argument to -user: ‘" +
+                user + "’")
             return 0
         }
     }
@@ -170,7 +173,10 @@ fn mangoHud(name String, given texts.List) i32 {
         }
         index += 1
     }
-    if disable return replaceWith("env", joined(list("MANGOHUD=1"), program), texts.NewList())
+    if disable {
+        return replaceWith("env", joined(list("MANGOHUD=1"), program),
+            texts.NewList())
+    }
     const library = "/usr/$LIB/mangohud/libMangoHud_shim.so"
     var preload = variable("LD_PRELOAD")
     if !text.Contains(":" + preload + ":", ":" + library + ":") {

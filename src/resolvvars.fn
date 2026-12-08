@@ -27,7 +27,8 @@ fn emptyVars() resolvVars {
 fn resolvStrip(line String) String {
     const parts = texts.Split(line, 32)
     if parts.Len() < 2 return ""
-    const rest = texts.Slice(line, text.ByteLen(parts.At(0)) + 1, text.ByteLen(line))
+    const rest = texts.Slice(line, text.ByteLen(parts.At(0)) + 1,
+        text.ByteLen(line))
     const words = texts.Fields(rest)
     var kept = texts.NewList()
     var index = 0
@@ -45,7 +46,8 @@ fn resolvStrip(line String) String {
 }
 
 fn privateInterface(resolver resolverState, name String) bool {
-    const public = texts.Fields(setting(resolver.settings, "public_interfaces", ""))
+    const public = texts.Fields(setting(resolver.settings, "public_interfaces",
+            ""))
     var index = 0
     while index < public.Len() {
         const p = public.At(index)
@@ -53,7 +55,8 @@ fn privateInterface(resolver resolverState, name String) bool {
         if name == p || text.StartsWith(name, p + ":") return false
     }
     if existsIn(privateDir(resolver), name) return true
-    const private = texts.Fields(setting(resolver.settings, "private_interfaces", ""))
+    const private = texts.Fields(setting(resolver.settings,
+            "private_interfaces", ""))
     index = 0
     while index < private.Len() {
         const p = private.At(index)
@@ -80,7 +83,8 @@ fn parseResolv(resolver resolverState, &vars resolvVars, content String) void {
         if text.StartsWith(line, "# resolv.conf from ") {
             if fresh {
                 fresh = false
-                private = privateInterface(resolver, texts.Slice(line, 19, text.ByteLen(line)))
+                private = privateInterface(resolver, texts.Slice(line, 19,
+                        text.ByteLen(line)))
             }
             continue
         }
@@ -157,7 +161,8 @@ fn replaceLines(resolver resolverState, content String) String {
         var value = ""
         if words.Len() > 0 {
             keyword = text.Copy(words.At(0))
-            value = texts.Trim(texts.Slice(line, text.ByteLen(keyword), text.ByteLen(line)))
+            value = texts.Trim(texts.Slice(line, text.ByteLen(keyword),
+                    text.ByteLen(line)))
         }
         var at = 0
         while at < whole.Len() {
@@ -177,13 +182,14 @@ fn replaceLines(resolver resolverState, content String) String {
             while r < parts.Len() {
                 const rule = ruleParts(parts.At(r))
                 r += 1
-                if globMatch(rule.At(0), keyword) && globMatch(rule.At(1), sub) {
+                if globMatch(rule.At(0), keyword) && globMatch(rule.At(1),
+                    sub) {
                     sub = text.Copy(rule.At(2))
                 }
             }
             rebuilt.Append($sub)
         }
-        discard builder.Write(keyword + " " + texts.Join(rebuilt, " ") + "\n")
+        put(&builder, keyword + " " + texts.Join(rebuilt, " ") + "\n")
     }
     const made = builder.Finish() else {
         return ""
@@ -230,7 +236,8 @@ fn mergedDomains(resolver resolverState, vars resolvVars) texts.List {
             while s < listed.Len() {
                 const server = listed.At(s)
                 s += 1
-                if server == "" || servers.Contains(server) || matchesAny(serverBlacklist, server) {
+                if server == "" || servers.Contains(server) ||
+                    matchesAny(serverBlacklist, server) {
                     continue
                 }
                 servers.Append(text.Copy(server))
@@ -251,7 +258,11 @@ fn afterColon(entry String) String {
 
 // make_vars: the merged variables, from configuration only when
 // configurationOnly is set, as -V asks.
-fn makeVars(resolver resolverState, patterns String, configurationOnly bool) resolvVars {
+fn makeVars(
+    resolver resolverState,
+    patterns String,
+    configurationOnly bool
+) resolvVars {
     var vars = emptyVars()
     const prepend = setting(resolver.settings, "name_servers", "")
     const prependSearch = setting(resolver.settings, "search_domains", "")
@@ -277,8 +288,10 @@ fn makeVars(resolver resolverState, patterns String, configurationOnly bool) res
         domain = withoutMatches(domainBlacklist, vars.domain)
         domains = mergedDomains(resolver, vars)
         search = withoutMatches(domainBlacklist, uniqueWords(vars.search))
-        nameservers = withoutMatches(resolver.nameServerBlacklist, uniqueWords(vars.nameservers))
-        localEntries = withoutMatches(resolver.nameServerBlacklist, uniqueWords(vars.localEntries))
+        nameservers = withoutMatches(resolver.nameServerBlacklist,
+            uniqueWords(vars.nameservers))
+        localEntries = withoutMatches(resolver.nameServerBlacklist,
+            uniqueWords(vars.localEntries))
     }
 }
 

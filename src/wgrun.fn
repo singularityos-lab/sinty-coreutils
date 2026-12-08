@@ -64,7 +64,9 @@ fn loggedWithInput(arguments texts.List, input String) i32 {
     match made {
         Ok(found): {
             var running = found
-            const redirected = running.SetRedirections(process.Redirections { Stdin = text.Copy(file) })
+            const redirected = running.SetRedirections(process.Redirections {
+                Stdin = text.Copy(file)
+            })
             match redirected {
                 Ok: {
                     const ended = running.RunForeground() else {
@@ -112,7 +114,10 @@ fn loggedWithFile(arguments texts.List, input String) i32 {
         return 1
     }
     if child == 0 {
-        discard linux.DuplicateOnto(descriptor, 63)
+        linux.DuplicateOnto(descriptor, 63) else {
+            linux.ExitNow(126)
+            return 126
+        }
         if descriptor != 63 {
             linux.CloseDescriptor(descriptor)
         }
@@ -132,7 +137,9 @@ fn mtuIn(output String) u64 {
     const all = texts.Fields(output)
     var index = 0
     while index + 1 < all.Len() {
-        if all.At(index) == "mtu" && allDigits(all.At(index + 1)) return decimalOf(all.At(index + 1))
+        if all.At(index) == "mtu" && allDigits(all.At(index + 1)) {
+            return decimalOf(all.At(index + 1))
+        }
         index += 1
     }
     0
@@ -182,7 +189,8 @@ fn endpointHost(endpoint String) String {
     while index < text.ByteLen(value) {
         const byte = texts.ByteAt(value, index)
         index += 1
-        if (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 58 || byte == 46 {
+        if (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) ||
+            byte == 58 || byte == 46 {
             continue
         }
         return ""
@@ -267,7 +275,8 @@ fn resolvconfPrefix() String {
         while at < text.ByteLen(name) {
             const byte = texts.ByteAt(name, at)
             at += 1
-            const letter = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+            const letter = (byte >= 65 && byte <= 90) || (byte >= 97 &&
+                byte <= 122)
             if !letter && (byte < 48 || byte > 57) && byte != 45 {
                 fine = false
             }
@@ -319,8 +328,10 @@ fn fwmark(wg wgQuickState) String {
 }
 
 fn routeTableUsed(table u64) bool {
-    texts.Trim(capturedText("ip -4 route show table " + decimalText(table))) != "" ||
-        texts.Trim(capturedText("ip -6 route show table " + decimalText(table))) != ""
+    texts.Trim(capturedText("ip -4 route show table " +
+            decimalText(table))) != "" ||
+        texts.Trim(capturedText("ip -6 route show table " +
+            decimalText(table))) != ""
 }
 
 fn addRoute(&wg wgQuickState, network String) i32 {
@@ -330,10 +341,13 @@ fn addRoute(&wg wgQuickState, network String) i32 {
     }
     if wg.table == "off" return 0
     if wg.table != "" && wg.table != "auto" {
-        return logged(words("ip " + family + " route add " + network + " dev " + wg.interfaceName + " table " + wg.table))
+        return logged(words("ip " + family + " route add " + network + " dev " +
+                wg.interfaceName + " table " + wg.table))
     }
     if text.EndsWith(network, "/0") return addDefault(&wg, network)
-    const present = capturedText("ip " + family + " route show dev " + wg.interfaceName + " match " + network)
+    const present = capturedText("ip " + family + " route show dev " +
+        wg.interfaceName + " match " + network)
     if texts.Trim(present) != "" return 0
-    logged(words("ip " + family + " route add " + network + " dev " + wg.interfaceName))
+    logged(words("ip " + family + " route add " + network + " dev " +
+            wg.interfaceName))
 }

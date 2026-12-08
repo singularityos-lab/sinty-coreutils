@@ -49,14 +49,14 @@ fn percentDecode(value String, decode bool) String {
         const byte = texts.ByteAt(value, index)
         index += 1
         if byte != 37 || index >= size {
-            discard output.WriteByte(byte)
+            putByte(&output, byte)
             continue
         }
         const high = texts.ByteAt(value, index)
         index += 1
         if index >= size {
-            discard output.WriteByte(byte)
-            discard output.WriteByte(high)
+            putByte(&output, byte)
+            putByte(&output, high)
             continue
         }
         const low = texts.ByteAt(value, index)
@@ -64,12 +64,12 @@ fn percentDecode(value String, decode bool) String {
         const decodable = decode && isHexDigit(high, "23456789abcdefABCDEF") &&
             isHexDigit(low, "0123456789abcdefABCDEF") && safePercent(high, low)
         if decodable {
-            discard output.WriteByte(hexValue(high) * 16 + hexValue(low))
+            putByte(&output, hexValue(high) * 16 + hexValue(low))
             continue
         }
-        discard output.WriteByte(byte)
-        discard output.WriteByte(high)
-        discard output.WriteByte(low)
+        putByte(&output, byte)
+        putByte(&output, high)
+        putByte(&output, low)
     }
     const finished = output.Finish() else {
         return text.Copy(value)
@@ -189,7 +189,9 @@ fn wcurlRun(settings wcurlSettings) i32 {
             }
         }
         appendWords(&arguments, next)
-        appendWords(&arguments, "--fail --globoff --location --proto-default https --remote-time --retry 5")
+        appendWords(&arguments,
+            "--fail --globoff --location --proto-default https " +
+            "--remote-time --retry 5")
         appendWords(&arguments, noClobber)
         arguments.Append("--output")
         arguments.Append(text.Copy(output))
@@ -230,7 +232,8 @@ fn wcurl(shown String, given texts.List) i32 {
         index += 1
         if text.StartsWith(word, "--curl-options=") {
             settings.curlOptions = settings.curlOptions + " " +
-                withoutTrailingNewlines(texts.Slice(word, 15, text.ByteLen(word)))
+                withoutTrailingNewlines(texts.Slice(word, 15,
+                    text.ByteLen(word)))
             continue
         }
         if word == "--curl-options" {
@@ -245,7 +248,8 @@ fn wcurl(shown String, given texts.List) i32 {
         }
         if text.StartsWith(word, "--output=") {
             settings.userOutput = true
-            settings.outputPath = withoutTrailingNewlines(texts.Slice(word, 9, text.ByteLen(word)))
+            settings.outputPath = withoutTrailingNewlines(texts.Slice(word, 9,
+                    text.ByteLen(word)))
             continue
         }
         if word == "-o" || word == "-O" || word == "--output" {
@@ -257,7 +261,8 @@ fn wcurl(shown String, given texts.List) i32 {
         }
         if text.StartsWith(word, "-o") || text.StartsWith(word, "-O") {
             settings.userOutput = true
-            settings.outputPath = withoutTrailingNewlines(texts.Slice(word, 2, text.ByteLen(word)))
+            settings.outputPath = withoutTrailingNewlines(texts.Slice(word, 2,
+                    text.ByteLen(word)))
             continue
         }
         if word == "--no-decode-filename" {
@@ -274,7 +279,8 @@ fn wcurl(shown String, given texts.List) i32 {
         }
         if word == "--" {
             while index < given.Len() {
-                settings.urls = settings.urls + " " + encodedUrl(given.At(index))
+                settings.urls = settings.urls + " " +
+                    encodedUrl(given.At(index))
                 index += 1
             }
             continue
@@ -290,4 +296,11 @@ fn wcurl(shown String, given texts.List) i32 {
         return 1
     }
     wcurlRun(settings)
+}
+
+// Adds a byte to the decoded name. The builder holds as many bytes as the
+// encoded name and decoding never makes it longer, so it cannot overflow.
+fn putByte(&output bytes.Builder, value u64) void {
+    // Sized to the input above, the builder always has room.
+    discard output.WriteByte(value)
 }
