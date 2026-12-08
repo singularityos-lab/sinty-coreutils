@@ -1,7 +1,8 @@
-# coreutils
+# sinty-coreutils
 
-One Foundation program that stands in for the shell scripts a Linux system usually ships as
-commands. It picks the tool from the name it was started under, so each command is a symbolic link
+The commands SintyOS ships in place of the shell scripts a Linux system usually installs. SintyOS
+ships no `bash`, so the scripts that packages put in `/usr/bin` are replaced by one Foundation
+program. It picks the tool from the name it was started under, so each command is a symbolic link
 to the same binary. Options, output, messages and exit statuses follow the script each tool
 replaces.
 
@@ -32,16 +33,17 @@ configuration: `wg-quick` runs the `PreUp`, `PostUp`, `PreDown` and `PostDown` h
 ## Build
 
 ```
-foundation build . -o foundation-coreutils
+make build
+make test
+make check
 ```
 
-Install the binary once and link every command name to it:
+`make install` installs `/usr/bin/sinty-coreutils`; each command is then a symbolic link to it:
 
 ```
-install -m 755 foundation-coreutils /usr/bin/
-ln -s foundation-coreutils /usr/bin/zgrep
+ln -s sinty-coreutils /usr/bin/zgrep
 ```
 
 ## License
 
-MIT OR Apache-2.0.
+GPL-3.0-only.

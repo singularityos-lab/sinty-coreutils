@@ -1,4 +1,4 @@
-package coreutils
+package sinty.coreutils
 
 import linux
 import std.text

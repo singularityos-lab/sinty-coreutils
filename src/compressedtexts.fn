@@ -1,4 +1,4 @@
-package coreutils
+package sinty.coreutils
 
 fn gunzipVersion() String {
     "gunzip (gzip) 1.14\n" +

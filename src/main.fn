@@ -1,4 +1,4 @@
-package coreutils
+package sinty.coreutils
 
 import linux
 import std.text
@@ -31,7 +31,7 @@ fn dispatch(name String, shown String, given texts.List) i32 {
     if network >= 0 return network
     const modem = fccUnlock(name, given)
     if modem >= 0 return modem
-    errorLine("foundation-coreutils: " + name + ": no such tool")
+    errorLine("sinty-coreutils: " + name + ": no such tool")
     127
 }
 
@@ -64,11 +64,11 @@ fn main(all [String]) i32 {
         }
         invoked = baseName(resolved)
     }
-    if invoked != "foundation-coreutils" {
+    if invoked != "sinty-coreutils" {
         return dispatch(invoked, path, arguments(all, 0))
     }
     if len(all) == 0 {
-        errorLine("Usage: foundation-coreutils TOOL [ARGUMENT]...")
+        errorLine("Usage: sinty-coreutils TOOL [ARGUMENT]...")
         return 2
     }
     dispatch(text.Copy(all[0]), text.Copy(all[0]), arguments(all, 1))
