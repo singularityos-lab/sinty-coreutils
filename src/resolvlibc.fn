@@ -199,11 +199,61 @@ fn libcSubscriber(resolver resolverState, vars resolvVars) i32 {
         content = backedUp(target, content)
     }
     writeResolvConf(settings, target, content)
+    restartLibcService(settings)
+    hangUpFromPidfile(settingOr(settings, "avahi_daemon_pidfile",
+            "/var/run/avahi-daemon/pid")) +
+        hangUpFromPidfile(settingOr(settings, "mdnsd_pidfile",
+            "/var/run/mdnsd/mdnsd.pid"))
+}
+
+// Restarts what caches name lookups: the libc_restart command when it is
+// set, otherwise the libc_service unit when it runs.
+fn restartLibcService(settings shellSettings) void {
+    const command = setting(settings, "libc_restart", "")
+    if command != "" {
+        var shell = list("-c")
+        shell.Append(text.Copy(command))
+        // As in the script, a failed restart does not change the status.
+        discard foreground("sh", shell)
+        return
+    }
     const systemctl = systemctlPath()
     if systemctl != "" {
+        // As in the script, a failed restart does not change the status.
         discard restartService(systemctl, settingOr(settings, "libc_service",
                 "nscd"))
     }
+}
+
+// Tells a daemon that keeps its process id in a file to read resolv.conf
+// again, as the avahi-daemon and mdnsd notifiers do; 1 when it fails.
+fn hangUpFromPidfile(path String) i32 {
+    const ids = texts.Fields(contentOrEmpty(path))
+    var code i32 = 0
+    var index = 0
+    while index < ids.Len() {
+        const id = ids.At(index)
+        index += 1
+        const number = i32.From(decimalOf(id)) else {
+            errorLine("kill: illegal number: " + id)
+            code = 1
+            continue
+        }
+        if !allDigits(id) || number <= 0 {
+            errorLine("kill: illegal number: " + id)
+            code = 1
+            continue
+        }
+        const sent = linux.Signal(number, 1)
+        match sent {
+            Ok: {}
+            Err(why): {
+                errorLine("kill: " + upperFirst(linux.Describe(why)))
+                code = 1
+            }
+        }
+    }
+    if code != 0 return 1
     0
 }
 
