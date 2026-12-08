@@ -61,7 +61,7 @@ fn compareTwoPacked(family String, compare texts.List, first String, second Stri
     }
     const arguments = vector(program)
     const firstPipe = linux.Pipe() else {
-            return 2
+        return 2
     }
     const secondPipe = linux.Pipe() else {
         linux.CloseDescriptor(firstPipe.Reader)
@@ -77,7 +77,7 @@ fn compareTwoPacked(family String, compare texts.List, first String, second Stri
     linux.CloseDescriptor(firstPipe.Writer)
     linux.CloseDescriptor(secondPipe.Writer)
     const comparer = linux.Fork() else {
-            linux.CloseDescriptor(firstPipe.Reader)
+        linux.CloseDescriptor(firstPipe.Reader)
         linux.CloseDescriptor(secondPipe.Reader)
         return 2
     }

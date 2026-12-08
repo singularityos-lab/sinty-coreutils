@@ -301,7 +301,7 @@ fn deprecateInterfaces(resolver Resolver, arguments String) i32 {
         if !writeMarker(directory + "/" + name) return 2
     }
     if changed return 0
-    -1
+    - 1
 }
 
 fn restoreInterfaces(resolver Resolver, arguments String) i32 {
@@ -318,7 +318,7 @@ fn restoreInterfaces(resolver Resolver, arguments String) i32 {
         removePath(directory + "/" + name)
     }
     if changed return 0
-    -1
+    - 1
 }
 
 // Runs the subscribers in the resolvconf library directory: libc is built

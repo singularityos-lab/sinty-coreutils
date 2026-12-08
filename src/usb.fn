@@ -167,10 +167,10 @@ fn printInterface(path String) void {
     }
     out(
         "I:  If#=" + hexField(sysValue(path, "bInterfaceNumber"), 2) + " Alt=" +
-            padLeft(sysValue(path, "bAlternateSetting"), 2, " ") + " #EPs=" +
-            hexField(sysValue(path, "bNumEndpoints"), 2) + " Cls=" + class + "(" +
-            classDecode(class) + ") Sub=" + sysValue(path, "bInterfaceSubClass") +
-            " Prot=" + sysValue(path, "bInterfaceProtocol") + " Driver=" + driver
+        padLeft(sysValue(path, "bAlternateSetting"), 2, " ") + " #EPs=" +
+        hexField(sysValue(path, "bNumEndpoints"), 2) + " Cls=" + class + "(" +
+        classDecode(class) + ") Sub=" + sysValue(path, "bInterfaceSubClass") +
+        " Prot=" + sysValue(path, "bInterfaceProtocol") + " Driver=" + driver
     )
     const entries = sysfiles.Children(path).Sorted()
     var index = 0
@@ -230,18 +230,18 @@ fn printDevice(path String, parent String, level u64, count u64) void {
     out("")
     out(
         "T:  Bus=" + zeroField(bus, 2) + " Lev=" + padLeft(decimalText(level), 2, "0") +
-            " Prnt=" + zeroField(parent, 2) + " Port=" + padLeft(decimalText(port), 2, "0") +
-            " Cnt=" + padLeft(decimalText(count), 2, "0") + " Dev#=" + field(number, 3) +
-            " Spd=" + padRight(sysValue(path, "speed"), 4) + " MxCh=" +
-            field(sysValue(path, "maxchild"), 2)
+        " Prnt=" + zeroField(parent, 2) + " Port=" + padLeft(decimalText(port), 2, "0") +
+        " Cnt=" + padLeft(decimalText(count), 2, "0") + " Dev#=" + field(number, 3) +
+        " Spd=" + padRight(sysValue(path, "speed"), 4) + " MxCh=" +
+        field(sysValue(path, "maxchild"), 2)
     )
     const deviceClass = sysValue(path, "bDeviceClass")
     out(
         "D:  Ver=" + padLeft(sysValue(path, "version"), 5, " ") + " Cls=" + deviceClass +
-            "(" + classDecode(deviceClass) + ") Sub=" + sysValue(path, "bDeviceSubClass") +
-            " Prot=" + sysValue(path, "bDeviceProtocol") + " MxPS=" +
-            field(sysValue(path, "bMaxPacketSize0"), 2) + " #Cfgs=" +
-            field(sysValue(path, "bNumConfigurations"), 3)
+        "(" + classDecode(deviceClass) + ") Sub=" + sysValue(path, "bDeviceSubClass") +
+        " Prot=" + sysValue(path, "bDeviceProtocol") + " MxPS=" +
+        field(sysValue(path, "bMaxPacketSize0"), 2) + " #Cfgs=" +
+        field(sysValue(path, "bNumConfigurations"), 3)
     )
     const release = sysValue(path, "bcdDevice")
     var major = ""
@@ -252,15 +252,15 @@ fn printDevice(path String, parent String, level u64, count u64) void {
     }
     out(
         "P:  Vendor=" + sysValue(path, "idVendor") + " ProdID=" +
-            sysValue(path, "idProduct") + " Rev=" + major + "." + minor
+        sysValue(path, "idProduct") + " Rev=" + major + "." + minor
     )
     printString(path, "manufacturer", "Manufacturer")
     printString(path, "product", "Product")
     printString(path, "serial", "SerialNumber")
     out(
         "C:  #Ifs=" + field(sysValue(path, "bNumInterfaces"), 2) + " Cfg#=" +
-            field(sysValue(path, "bConfigurationValue"), 2) + " Atr=" +
-            sysValue(path, "bmAttributes") + " MxPwr=" + sysValue(path, "bMaxPower")
+        field(sysValue(path, "bConfigurationValue"), 2) + " Atr=" +
+        sysValue(path, "bmAttributes") + " MxPwr=" + sysValue(path, "bMaxPower")
     )
     const entries = sysfiles.Children(path).Sorted()
     var index = 0
