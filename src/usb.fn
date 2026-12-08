@@ -1,0 +1,322 @@
+package coreutils
+
+import linux
+import std.fs
+import std.text
+import sysfiles
+import texts
+
+// The first line of a sysfs attribute without surrounding blanks, as
+// read -r leaves it.
+fn sysValue(directory String, name String) String {
+    const content = fs.ReadTextSync(directory + "/" + name, 65536) else {
+        return ""
+    }
+    const lines = texts.Lines(content)
+    if lines.Len() == 0 return ""
+    texts.Trim(lines.At(0))
+}
+
+fn isDirectoryPath(path String) bool {
+    const found = linux.Status(path) else {
+        return false
+    }
+    (found.Mode & 61440) == 16384
+}
+
+fn isLink(path String) bool {
+    const target = linux.ReadLink(path) else {
+        return false
+    }
+    target != ""
+}
+
+fn padLeft(value String, width u64, fill String) String {
+    var padded = text.Copy(value)
+    while text.ByteLen(padded) < width {
+        padded = fill + padded
+    }
+    padded
+}
+
+fn padRight(value String, width u64) String {
+    var padded = text.Copy(value)
+    while text.ByteLen(padded) < width {
+        padded = padded + " "
+    }
+    padded
+}
+
+// A number as printf %i reads it: 0x for hexadecimal, a leading 0 for
+// octal, otherwise decimal.
+fn integer(value String) u64 {
+    if text.StartsWith(value, "0x") || text.StartsWith(value, "0X") {
+        const parsed = texts.ParseUnsigned(texts.Slice(value, 2, text.ByteLen(value)), 16, 64) else {
+            return 0
+        }
+        return parsed
+    }
+    if text.ByteLen(value) > 1 && text.StartsWith(value, "0") {
+        const parsed = texts.ParseUnsigned(texts.Slice(value, 1, text.ByteLen(value)), 8, 64) else {
+            return 0
+        }
+        return parsed
+    }
+    const parsed = texts.ParseUnsigned(value, 10, 64) else {
+        return 0
+    }
+    parsed
+}
+
+fn decimalText(value u64) String {
+    texts.FormatUnsigned(value, 10)
+}
+
+// printf %Ni: the number right-aligned in a field.
+fn field(value String, width u64) String {
+    padLeft(decimalText(integer(value)), width, " ")
+}
+
+// printf %0Ni: the number with leading zeros.
+fn zeroField(value String, width u64) String {
+    padLeft(decimalText(integer(value)), width, "0")
+}
+
+// "0x${value#0}": a hexadecimal attribute with one leading zero dropped.
+fn hexField(value String, width u64) String {
+    var digits = text.Copy(value)
+    if text.StartsWith(digits, "0") {
+        digits = texts.Slice(digits, 1, text.ByteLen(digits))
+    }
+    field("0x" + digits, width)
+}
+
+fn classDecode(class String) String {
+    if class == "00" return ">ifc "
+    if class == "01" return "audio"
+    if class == "02" return "commc"
+    if class == "03" return "HID  "
+    if class == "05" return "PID  "
+    if class == "06" return "still"
+    if class == "07" return "print"
+    if class == "08" return "stor."
+    if class == "09" return "hub  "
+    if class == "0a" return "data "
+    if class == "0b" return "scard"
+    if class == "0d" return "c-sec"
+    if class == "0e" return "video"
+    if class == "0f" return "perhc"
+    if class == "10" return "av   "
+    if class == "11" return "blbrd"
+    if class == "12" return "bridg"
+    if class == "dc" return "diagd"
+    if class == "e0" return "wlcon"
+    if class == "ef" return "misc "
+    if class == "fe" return "app. "
+    if class == "ff" return "vend."
+    ""
+}
+
+fn printString(directory String, file String, name String) void {
+    const path = directory + "/" + file
+    if !isRegularFile(path) return
+    const content = fs.ReadTextSync(path, 65536) else {
+        out("S:  " + name + "=")
+        return
+    }
+    var end = text.ByteLen(content)
+    while end > 0 && texts.ByteAt(content, end - 1) == 10 {
+        end -= 1
+    }
+    out("S:  " + name + "=" + texts.Slice(content, 0, end))
+}
+
+fn endpointLine(path String) String {
+    var direction = sysValue(path, "direction")
+    if direction == "in" {
+        direction = "I"
+    }
+    if direction == "out" {
+        direction = "O"
+    }
+    if direction == "both" {
+        direction = "B"
+    }
+    var kind = sysValue(path, "type")
+    if kind == "Control" {
+        kind = "Ctrl"
+    }
+    if kind == "Interrupt" {
+        kind = "Int."
+    }
+    const packet = integer("0x" + sysValue(path, "wMaxPacketSize"))
+    const size = (packet & 2047) * (1 + ((packet >> 11) & 3))
+    "E:  Ad=" + sysValue(path, "bEndpointAddress") + "(" + direction + ") Atr=" +
+        sysValue(path, "bmAttributes") + "(" + kind + ") MxPS=" +
+        padLeft(decimalText(size), 4, " ") + " Ivl=" + sysValue(path, "interval")
+}
+
+fn printInterface(path String) void {
+    const class = sysValue(path, "bInterfaceClass")
+    var driver = "(none)"
+    if isLink(path + "/driver") {
+        const target = linux.ReadLink(path + "/driver") else {
+            return
+        }
+        driver = baseName(target)
+    }
+    out(
+        "I:  If#=" + hexField(sysValue(path, "bInterfaceNumber"), 2) + " Alt=" +
+            padLeft(sysValue(path, "bAlternateSetting"), 2, " ") + " #EPs=" +
+            hexField(sysValue(path, "bNumEndpoints"), 2) + " Cls=" + class + "(" +
+            classDecode(class) + ") Sub=" + sysValue(path, "bInterfaceSubClass") +
+            " Prot=" + sysValue(path, "bInterfaceProtocol") + " Driver=" + driver
+    )
+    const entries = sysfiles.Children(path).Sorted()
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if !text.StartsWith(entry, "ep_") || text.ByteLen(entry) != 5 continue
+        const endpoint = path + "/" + entry
+        if isLink(endpoint) || isDirectoryPath(endpoint) {
+            out(endpointLine(endpoint))
+        }
+    }
+}
+
+// Whether a name is BUS-PORT[.PORT]..., a device below a bus.
+fn isChildDevice(name String, bus String) bool {
+    const prefix = bus + "-"
+    if !text.StartsWith(name, prefix) return false
+    const rest = texts.Slice(name, text.ByteLen(prefix), text.ByteLen(name))
+    const parts = texts.Split(rest, 46)
+    if parts.Len() == 0 return false
+    var index = 0
+    while index < parts.Len() {
+        if !allDigits(parts.At(index)) return false
+        index += 1
+    }
+    true
+}
+
+// Whether a name is BUS-SOMETHING:C.I, an interface of the device.
+fn isInterface(name String, bus String) bool {
+    if !text.StartsWith(name, bus + "-") return false
+    const colon = texts.Split(name, 58)
+    if colon.Len() < 2 return false
+    const last = colon.At(colon.Len() - 1)
+    text.ByteLen(last) >= 2 && texts.ByteAt(last, 1) == 46
+}
+
+fn lastPortNumber(path String) u64 {
+    var at = text.ByteLen(path)
+    while at > 0 {
+        const byte = texts.ByteAt(path, at - 1)
+        if byte == 45 || byte == 46 break
+        at -= 1
+    }
+    integer(texts.Slice(path, at, text.ByteLen(path)))
+}
+
+fn printDevice(path String, parent String, level u64, count u64) void {
+    if !isDirectoryPath(path) return
+    const bus = sysValue(path, "busnum")
+    const number = sysValue(path, "devnum")
+    var port u64 = 0
+    if level > 0 {
+        port = lastPortNumber(path) - 1
+    }
+    out("")
+    out(
+        "T:  Bus=" + zeroField(bus, 2) + " Lev=" + padLeft(decimalText(level), 2, "0") +
+            " Prnt=" + zeroField(parent, 2) + " Port=" + padLeft(decimalText(port), 2, "0") +
+            " Cnt=" + padLeft(decimalText(count), 2, "0") + " Dev#=" + field(number, 3) +
+            " Spd=" + padRight(sysValue(path, "speed"), 4) + " MxCh=" +
+            field(sysValue(path, "maxchild"), 2)
+    )
+    const deviceClass = sysValue(path, "bDeviceClass")
+    out(
+        "D:  Ver=" + padLeft(sysValue(path, "version"), 5, " ") + " Cls=" + deviceClass +
+            "(" + classDecode(deviceClass) + ") Sub=" + sysValue(path, "bDeviceSubClass") +
+            " Prot=" + sysValue(path, "bDeviceProtocol") + " MxPS=" +
+            field(sysValue(path, "bMaxPacketSize0"), 2) + " #Cfgs=" +
+            field(sysValue(path, "bNumConfigurations"), 3)
+    )
+    const release = sysValue(path, "bcdDevice")
+    var major = ""
+    var minor = ""
+    if text.ByteLen(release) >= 2 {
+        major = texts.Slice(release, 0, text.ByteLen(release) - 2)
+        minor = texts.Slice(release, 2, text.ByteLen(release))
+    }
+    out(
+        "P:  Vendor=" + sysValue(path, "idVendor") + " ProdID=" +
+            sysValue(path, "idProduct") + " Rev=" + major + "." + minor
+    )
+    printString(path, "manufacturer", "Manufacturer")
+    printString(path, "product", "Product")
+    printString(path, "serial", "SerialNumber")
+    out(
+        "C:  #Ifs=" + field(sysValue(path, "bNumInterfaces"), 2) + " Cfg#=" +
+            field(sysValue(path, "bConfigurationValue"), 2) + " Atr=" +
+            sysValue(path, "bmAttributes") + " MxPwr=" + sysValue(path, "bMaxPower")
+    )
+    const entries = sysfiles.Children(path).Sorted()
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if isInterface(entry, bus) {
+            printInterface(path + "/" + entry)
+        }
+    }
+    var children u64 = 0
+    index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if !isChildDevice(entry, bus) continue
+        children += 1
+        printDevice(path + "/" + entry, number, level + 1, children)
+    }
+}
+
+// The number after "usb" in a root hub name, to sort them as sort -V does.
+fn hubNumber(name String) u64 {
+    integer(texts.Slice(name, 3, text.ByteLen(name)))
+}
+
+// usb-devices: every USB device as /proc/bus/usb/devices described them.
+fn usbDevices() i32 {
+    if !isDirectoryPath("/sys/bus") {
+        errorLine("Error: directory /sys/bus does not exist; is sysfs mounted?")
+        return 1
+    }
+    const entries = sysfiles.Children("/sys/bus/usb/devices")
+    var hubs = texts.NewList()
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if text.StartsWith(entry, "usb") {
+            hubs.Append(text.Copy(entry))
+        }
+    }
+    var done = texts.NewList()
+    while done.Len() < hubs.Len() {
+        var best = ""
+        var at = 0
+        while at < hubs.Len() {
+            const candidate = hubs.At(at)
+            at += 1
+            if done.Contains(candidate) continue
+            if best == "" || hubNumber(candidate) < hubNumber(best) {
+                best = text.Copy(candidate)
+            }
+        }
+        done.Append(text.Copy(best))
+        printDevice("/sys/bus/usb/devices/" + best, "0", 0, 0)
+    }
+    0
+}

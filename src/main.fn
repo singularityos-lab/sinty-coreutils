@@ -30,6 +30,7 @@ fn dispatch(name String, shown String, given texts.List) i32 {
     if name == "gamemoderun" return gameModeRun(given)
     if name == "gamemodelist" return gameModeList()
     if name == "mangohud" return mangoHud(name, given)
+    if name == "usb-devices" return usbDevices()
     errorLine("foundation-coreutils: " + name + ": no such tool")
     127
 }
