@@ -1,0 +1,145 @@
+package coreutils
+
+import linux
+import std.env
+import std.io
+import std.process
+import std.text
+import texts
+
+fn out(line String) void {
+    discard io.WriteStdoutText(line + "\n")
+}
+
+fn errorLine(line String) void {
+    discard io.WriteStderrText(line + "\n")
+}
+
+fn list(first String) texts.List {
+    var made = texts.NewList()
+    made.Append(text.Copy(first))
+    made
+}
+
+fn joined(first texts.List, second texts.List) texts.List {
+    var all = texts.NewList()
+    var index = 0
+    while index < first.Len() {
+        all.Append(text.Copy(first.At(index)))
+        index += 1
+    }
+    index = 0
+    while index < second.Len() {
+        all.Append(text.Copy(second.At(index)))
+        index += 1
+    }
+    all
+}
+
+// A program found on the search path, ready to take arguments.
+fn command(name String, arguments texts.List) Result<own process.Command, String> {
+    var path = text.Copy(name)
+    if !text.Contains(name, "/") {
+        path = linux.FindProgram(name)
+    }
+    if path == "" return .Err(name + ": command not found")
+    const made = process.Open(path, process.DefaultOptions()) else {
+        return .Err(name + ": cannot run")
+    }
+    var opened = made
+    var index = 0
+    while index < arguments.Len() {
+        opened.AddArgument(text.Copy(arguments.At(index))) else {
+            return .Err(name + ": cannot run")
+        }
+        index += 1
+    }
+    .Ok(opened)
+}
+
+// Replaces this program with another, as exec does; returns only when it
+// could not start, with the exit code a shell gives then.
+fn replaceWith(name String, arguments texts.List, environment texts.List) i32 {
+    const made = command(name, arguments)
+    match made {
+        Ok(found): {
+            var running = found
+            var index = 0
+            while index < environment.Len() {
+                running.AddEnvironment(text.Copy(environment.At(index))) else {
+                    errorLine(name + ": cannot run")
+                    return 126
+                }
+                index += 1
+            }
+            running.Replace() else {
+                errorLine(name + ": cannot run")
+                return 126
+            }
+            0
+        }
+        Err(why): {
+            errorLine(why)
+            127
+        }
+    }
+}
+
+// Runs a program on this program's own streams and waits for it.
+fn foreground(name String, arguments texts.List) i32 {
+    const made = command(name, arguments)
+    match made {
+        Ok(found): {
+            var running = found
+            const code = running.RunForeground() else {
+                errorLine(name + ": cannot run")
+                return 126
+            }
+            code
+        }
+        Err(why): {
+            errorLine(why)
+            127
+        }
+    }
+}
+
+// Reads an environment variable, empty when it is not set.
+fn variable(name String) String {
+    const found = env.Get(name) else {
+        return ""
+    }
+    match found {
+        Some(value): text.Copy(value)
+        None: ""
+    }
+}
+
+// Whether a variable is set, even to nothing, as ${NAME+set} tells.
+fn isSet(name String) bool {
+    const found = env.Get(name) else {
+        return false
+    }
+    match found {
+        Some(_): true
+        None: false
+    }
+}
+
+// Whether a text is one or more decimal digits.
+fn allDigits(value String) bool {
+    const size = text.ByteLen(value)
+    if size == 0 return false
+    var index u64 = 0
+    while index < size {
+        const digit = texts.ByteAt(value, index)
+        if digit < 48 || digit > 57 return false
+        index += 1
+    }
+    true
+}
+
+// An owned copy of a list, to extend without touching the original.
+fn cloned(source texts.List) texts.List {
+    joined(source, texts.NewList())
+}

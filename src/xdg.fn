@@ -1,0 +1,60 @@
+package coreutils
+
+import std.fs
+import std.text
+import texts
+
+fn home() String {
+    variable("HOME")
+}
+
+// The value user-dirs.dirs gives a name, with $HOME expanded, or nothing.
+fn userDirsValue(file String, key String) Option<String> {
+    const content = fs.ReadTextSync(file, 1048576) else {
+        return .None
+    }
+    var found Option<String> = .None
+    const lines = texts.Lines(content)
+    var index = 0
+    while index < lines.Len() {
+        const line = texts.Trim(lines.At(index))
+        index += 1
+        if !text.StartsWith(line, key + "=") continue
+        var value = texts.Slice(line, text.ByteLen(key) + 1, text.ByteLen(line))
+        if text.StartsWith(value, "\"") && text.EndsWith(value, "\"") && text.ByteLen(value) >= 2 {
+            value = texts.Slice(value, 1, text.ByteLen(value) - 1)
+        }
+        value = texts.Replace(value, "${HOME}", home())
+        found = .Some(texts.Replace(value, "$HOME", home()))
+    }
+    found
+}
+
+// xdg-user-dir NAME: the user directory of that name, as user-dirs.dirs
+// sets it, or the home directory (Desktop for DESKTOP).
+fn xdgUserDir(given texts.List) i32 {
+    var name = ""
+    if given.Len() > 0 {
+        name = text.Copy(given.At(0))
+    }
+    const key = "XDG_" + name + "_DIR"
+    var configuration = variable("XDG_CONFIG_HOME")
+    if configuration == "" {
+        configuration = home() + "/.config"
+    }
+    var value = variable(key)
+    match userDirsValue(configuration + "/user-dirs.dirs", key) {
+        Some(found): {
+            value = found
+        }
+        None: {}
+    }
+    if value == "" {
+        value = home()
+        if name == "DESKTOP" {
+            value = home() + "/Desktop"
+        }
+    }
+    out(value)
+    0
+}

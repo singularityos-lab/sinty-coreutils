@@ -1,0 +1,104 @@
+package coreutils
+
+import linux
+import std.text
+import texts
+
+// The argument vector of a list, a NUL byte after each entry.
+fn vector(arguments texts.List) String {
+    var built = ""
+    var index = 0
+    while index < arguments.Len() {
+        built = built + arguments.At(index) + "\0"
+        index += 1
+    }
+    built
+}
+
+// Starts a decompressor writing into a descriptor; standard input is kept
+// only when the file is standard input itself.
+fn startDecompressor(family String, file String, output i32, input i32) i32 {
+    var decompress = decompressor(family, file)
+    decompress.Append("--")
+    decompress.Append(text.Copy(file))
+    const path = linux.FindProgram(decompress.At(0))
+    if path == "" {
+        errorLine(decompress.At(0) + ": command not found")
+        return -1
+    }
+    var program = linux.NewProgram(path, vector(decompress))
+    program.Environment = linux.Environment()
+    program.Input = input
+    program.Output = output
+    program.Error = 2
+    const started = linux.Start(program) else {
+        errorLine(decompress.At(0) + ": cannot run")
+        return -1
+    }
+    started
+}
+
+fn exitCode(process i32) i32 {
+    if process <= 0 return 127
+    const ended = linux.WaitFor(process) else {
+        return 2
+    }
+    if ended.Signal != 0 return 128 + ended.Signal
+    ended.Code
+}
+
+// Compares two compressed files the way zdiff does when the system has
+// /dev/fd: the first file's contents arrive on descriptor 5, the second's
+// on standard input, and the comparer reads /dev/fd/5 and -.
+fn compareTwoPacked(family String, compare texts.List, first String, second String) i32 {
+    var program = cloned(compare)
+    program.Append("/dev/fd/5")
+    program.Append("-")
+    const path = linux.FindProgram(program.At(0))
+    if path == "" {
+        errorLine(program.At(0) + ": command not found")
+        return 127
+    }
+    const arguments = vector(program)
+    const firstPipe = linux.Pipe() else {
+            return 2
+    }
+    const secondPipe = linux.Pipe() else {
+        linux.CloseDescriptor(firstPipe.Reader)
+        linux.CloseDescriptor(firstPipe.Writer)
+        return 2
+    }
+    var firstInput = -1
+    if first == "-" {
+        firstInput = 0
+    }
+    const firstFeed = startDecompressor(family, first, firstPipe.Writer, firstInput)
+    const secondFeed = startDecompressor(family, second, secondPipe.Writer, -1)
+    linux.CloseDescriptor(firstPipe.Writer)
+    linux.CloseDescriptor(secondPipe.Writer)
+    const comparer = linux.Fork() else {
+            linux.CloseDescriptor(firstPipe.Reader)
+        linux.CloseDescriptor(secondPipe.Reader)
+        return 2
+    }
+    if comparer == 0 {
+        discard linux.DuplicateOnto(secondPipe.Reader, 0)
+        discard linux.DuplicateOnto(firstPipe.Reader, 5)
+        if secondPipe.Reader != 5 {
+            linux.CloseDescriptor(secondPipe.Reader)
+        }
+        if firstPipe.Reader != 5 {
+            linux.CloseDescriptor(firstPipe.Reader)
+        }
+        discard linux.Execute(path, arguments)
+        linux.ExitNow(127)
+    }
+    linux.CloseDescriptor(firstPipe.Reader)
+    linux.CloseDescriptor(secondPipe.Reader)
+    const code = exitCode(comparer)
+    const firstCode = exitCode(firstFeed)
+    const secondCode = exitCode(secondFeed)
+    if firstCode != 0 || secondCode != 0 return 2
+    code
+}
+

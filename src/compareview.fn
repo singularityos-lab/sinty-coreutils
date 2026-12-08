@@ -1,0 +1,285 @@
+package coreutils
+
+import linux
+import std.process
+import std.text
+import texts
+
+fn diffHelp(tool Compressed, program String) String {
+    if tool.Family == "xz" || tool.Family == "lz" {
+        const usage = texts.Replace(xzdiffUsage(), "${0##*/}", tool.Name)
+        return texts.Replace(texts.Replace(usage, "$prog", program), "$0", tool.Shown)
+    }
+    texts.Replace(texts.Replace(zdiffUsage(), "$prog", program), "$0", tool.Shown)
+}
+
+fn diffVersion(tool Compressed, program String) String {
+    if tool.Family == "xz" || tool.Family == "lz" {
+        return texts.Replace(xzdiffVersion(), "$prog", tool.Name)
+    }
+    texts.Replace(zdiffVersion(), "$prog", program)
+}
+
+// Whether a name carries a compressed suffix zdiff recognises.
+fn compressedName(file String) bool {
+    if file == "-" return true
+    hasCompressedSuffix(file, "gz") ||
+        endsWithAny(file, "-z .z -Z .Z _z .tgz .taz -bz2 .bz2 .tbz .tbz2 -xz .xz .txz -lzma .lzma .tlz -lz .lz -zst .zst .tzst -lzo .lzo -lz4 .lz4")
+}
+
+// The name a compressed file has once uncompressed.
+fn withoutSuffix(file String) String {
+    var suffixes = texts.Fields(
+        ".tgz .taz .tbz2 .tbz .txz .tlz .tzst .gz -gz .bz2 -bz2 .xz -xz .lzma -lzma .lz -lz .zst -zst .lzo .lz4 .z -z .Z -Z _z"
+    )
+    var index = 0
+    while index < suffixes.Len() {
+        const suffix = suffixes.At(index)
+        index += 1
+        if !text.EndsWith(file, suffix) continue
+        const stem = texts.Slice(file, 0, text.ByteLen(file) - text.ByteLen(suffix))
+        if text.StartsWith(suffix, ".t") && text.ByteLen(suffix) > 2 return stem + ".tar"
+        return stem
+    }
+    text.Copy(file)
+}
+
+fn diffTakesArgument(option String) bool {
+    option == "-C" || option == "-D" || option == "-F" || option == "-I" || option == "-S" ||
+        option == "-U" || option == "-W" || option == "-X" || option == "-x"
+}
+
+// zcmp, zdiff and their relatives: cmp or diff on uncompressed contents.
+fn compressedDiff(tool Compressed, given texts.List) i32 {
+    var program = "diff"
+    var compare = programFrom("DIFF", "diff")
+    if tool.Operation == "cmp" {
+        program = "cmp"
+        compare = programFrom("CMP", "cmp")
+    }
+    var options = texts.NewList()
+    var first = ""
+    var second = ""
+    var filesOnly = false
+    var index = 0
+    while index < given.Len() {
+        const argument = given.At(index)
+        index += 1
+        if !filesOnly && text.StartsWith(argument, "--h") {
+            out(diffHelp(tool, program))
+            return 0
+        }
+        if !filesOnly && text.StartsWith(argument, "--v") {
+            out(diffVersion(tool, program))
+            return 0
+        }
+        if !filesOnly && argument == "--" {
+            filesOnly = true
+            continue
+        }
+        if !filesOnly && diffTakesArgument(argument) {
+            if index >= given.Len() {
+                errorLine(tool.Shown + ": option requires an argument -- '" + argument + "'")
+                return 2
+            }
+            options.Append(text.Copy(argument))
+            options.Append(text.Copy(given.At(index)))
+            index += 1
+            continue
+        }
+        if !filesOnly && text.StartsWith(argument, "-") && argument != "-" {
+            options.Append(text.Copy(argument))
+            continue
+        }
+        if argument == "" {
+            errorLine(tool.Shown + ": empty file name")
+            return 2
+        }
+        if first == "" {
+            first = text.Copy(argument)
+            continue
+        }
+        if second == "" {
+            second = text.Copy(argument)
+            continue
+        }
+        errorLine(tool.Shown + ": extra operand '" + argument + "'")
+        return 2
+    }
+    if first == "" {
+        errorLine(tool.Shown + ": missing operand")
+        return 2
+    }
+    if first != "-" && !readable(first) {
+        errorLine(tool.Shown + ": " + first + ": No such file or directory")
+        return 2
+    }
+    if second != "" && second != "-" && !readable(second) {
+        errorLine(tool.Shown + ": " + second + ": No such file or directory")
+        return 2
+    }
+    options.Append("--")
+    joinedCompare(tool, joined(compare, options), first, second)
+}
+
+fn compareStatus(status process.PipeStatus) i32 {
+    if status.Producer != 0 && status.Producer != 141 return 2
+    status.Consumer
+}
+
+fn joinedCompare(tool Compressed, compare texts.List, first String, second String) i32 {
+    if second == "" {
+        if first == "-" || !compressedName(first) {
+            errorLine(tool.Shown + ": " + first + ": unknown compressed file extension")
+            return 2
+        }
+        var consumer = cloned(compare)
+        consumer.Append("-")
+        consumer.Append(withoutSuffix(first))
+        return compareStatus(decompressInto(tool.Family, first, consumer, ""))
+    }
+    if first == "-" && second == "-" {
+        var consumer = cloned(compare)
+        consumer.Append("-")
+        consumer.Append("-")
+        return compareStatus(decompressInto(tool.Family, "-", consumer, ""))
+    }
+    const firstPacked = compressedName(first)
+    const secondPacked = compressedName(second)
+    if firstPacked && secondPacked return compareTwoPacked(tool.Family, compare, first, second)
+    if firstPacked {
+        var consumer = cloned(compare)
+        consumer.Append("-")
+        consumer.Append(text.Copy(second))
+        return compareStatus(decompressInto(tool.Family, first, consumer, ""))
+    }
+    if secondPacked {
+        var consumer = cloned(compare)
+        consumer.Append(text.Copy(first))
+        consumer.Append("-")
+        return compareStatus(decompressInto(tool.Family, second, consumer, ""))
+    }
+    var direct = cloned(compare)
+    direct.Append(text.Copy(first))
+    direct.Append(text.Copy(second))
+    foreground(direct.At(0), tail(direct))
+}
+
+// Uncompresses a file into another, returning the decompressor's code.
+fn decompressToFile(family String, file String, target String) i32 {
+    var decompress = decompressor(family, file)
+    decompress.Append("--")
+    decompress.Append(text.Copy(file))
+    const made = command(decompress.At(0), tail(decompress))
+    match made {
+        Ok(found): {
+            var running = found
+            const code = running.RunRedirected("", target, "", false) else {
+                return 2
+            }
+            code
+        }
+        Err(why): {
+            errorLine(why)
+            2
+        }
+    }
+}
+
+fn pagerHelp(tool Compressed) String {
+    if tool.Family == "xz" || tool.Family == "lz" {
+        if tool.Operation == "less" {
+            return texts.Replace(xzlessUsage(), "${0##*/}", tool.Name)
+        }
+        return texts.Replace(xzmoreUsage(), "${0##*/}", tool.Name)
+    }
+    if tool.Operation == "less" return texts.Replace(zlessUsage(), "$0", tool.Shown)
+    texts.Replace(zmoreUsage(), "$0", tool.Shown)
+}
+
+fn pagerVersion(tool Compressed) String {
+    if tool.Family == "xz" || tool.Family == "lz" {
+        if tool.Operation == "less" return xzlessVersion()
+        return xzmoreVersion()
+    }
+    if tool.Operation == "less" return zlessVersion()
+    zmoreVersion()
+}
+
+// zless, zmore and their relatives: the uncompressed contents of every
+// file, one after the other, through a single pager.
+fn compressedPager(tool Compressed, given texts.List) i32 {
+    if given.Len() > 0 && given.At(0) == "--help" {
+        out(pagerHelp(tool))
+        return 0
+    }
+    if given.Len() > 0 && given.At(0) == "--version" {
+        out(pagerVersion(tool))
+        return 0
+    }
+    var options = texts.NewList()
+    var files = texts.NewList()
+    var index = 0
+    while index < given.Len() {
+        const argument = given.At(index)
+        index += 1
+        if tool.Operation == "less" && text.StartsWith(argument, "-") && argument != "-" {
+            options.Append(text.Copy(argument))
+            continue
+        }
+        files.Append(text.Copy(argument))
+    }
+    if files.Len() == 0 {
+        if linux.IsTerminal(0) {
+            errorLine(tool.Shown + ": missing operands; try '" + tool.Shown + " --help' for help")
+            return 1
+        }
+        files.Append("-")
+    }
+    var pager = list("less")
+    if tool.Operation == "more" {
+        pager = programFrom("PAGER", "more")
+    }
+    pager = joined(pager, options)
+    var feed = list(tool.Family)
+    feed = joined(feed, files)
+    const status = feedInto(feed, pager)
+    status.Consumer
+}
+
+// Runs this program again as the feeder of a pager.
+fn feedInto(feed texts.List, pager texts.List) process.PipeStatus {
+    var arguments = list("feed-pager")
+    arguments = joined(arguments, feed)
+    const producerMade = command("/proc/self/exe", arguments)
+    match producerMade {
+        Ok(producer): consumeFrom($producer, pager, "")
+        Err(why): {
+            errorLine(why)
+            process.PipeStatus { Producer = 127 Consumer = 2 }
+        }
+    }
+}
+
+// The feeder: a banner before each file when there are several, then its
+// uncompressed contents, as zmore writes them for the pager.
+fn feedPager(given texts.List) i32 {
+    if given.Len() < 2 return 2
+    const family = given.At(0)
+    const files = tail(given)
+    var index = 0
+    while index < files.Len() {
+        const file = files.At(index)
+        index += 1
+        if files.Len() > 1 {
+            out("::::::::::::::")
+            out(file)
+            out("::::::::::::::")
+        }
+        var decompress = decompressor(family, file)
+        decompress.Append("--")
+        decompress.Append(text.Copy(file))
+        discard foreground(decompress.At(0), tail(decompress))
+    }
+    0
+}

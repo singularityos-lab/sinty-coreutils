@@ -1,0 +1,52 @@
+package coreutils
+
+import linux
+import std.text
+import texts
+
+// The name a path ends with, as basename prints it.
+fn baseName(path String) String {
+    const parts = texts.Split(path, 47)
+    if parts.Len() == 0 return ""
+    text.Copy(parts.At(parts.Len() - 1))
+}
+
+fn arguments(all [String], from usize) texts.List {
+    var found = texts.NewList()
+    var index = from
+    while index < len(all) {
+        found.Append(text.Copy(all[index]))
+        index += 1
+    }
+    found
+}
+
+// Runs the tool a name stands for, or reports that there is none.
+fn dispatch(name String, shown String, given texts.List) i32 {
+    const compressed = compressedTool(name, shown, given)
+    if compressed >= 0 return compressed
+    if name == "feed-pager" return feedPager(given)
+    if name == "xdg-user-dir" return xdgUserDir(given)
+    if name == "gamemoderun" return gameModeRun(given)
+    if name == "gamemodelist" return gameModeList()
+    if name == "mangohud" return mangoHud(name, given)
+    errorLine("foundation-coreutils: " + name + ": no such tool")
+    127
+}
+
+fn main(all [String]) i32 {
+    const path = linux.InvokedAs()
+    var invoked = baseName(path)
+    if invoked == "exe" {
+        const resolved = linux.ResolvePath(path) else {
+            return 127
+        }
+        invoked = baseName(resolved)
+    }
+    if invoked != "foundation-coreutils" return dispatch(invoked, path, arguments(all, 0))
+    if len(all) == 0 {
+        errorLine("Usage: foundation-coreutils TOOL [ARGUMENT]...")
+        return 2
+    }
+    dispatch(text.Copy(all[0]), text.Copy(all[0]), arguments(all, 1))
+}

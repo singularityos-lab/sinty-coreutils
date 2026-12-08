@@ -1,0 +1,182 @@
+package coreutils
+
+import std.fs
+import sysfiles
+import std.text
+import texts
+
+// gamemoderun PROGRAM...: runs a program with libgamemodeauto preloaded.
+fn gameModeRun(given texts.List) i32 {
+    var preload = "libgamemodeauto.so.0"
+    const current = variable("LD_PRELOAD")
+    if current != "" {
+        preload = preload + ":" + current
+    }
+    var all = list("LD_PRELOAD=" + preload)
+    all = joined(all, texts.Fields(variable("GAMEMODERUNEXEC")))
+    replaceWith("env", joined(all, given), texts.NewList())
+}
+
+// The user id of an account name, from the password database.
+fn userId(name String) Option<u32> {
+    const content = fs.ReadTextSync("/etc/passwd", 4194304) else {
+        return .None
+    }
+    const lines = texts.Lines(content)
+    var index = 0
+    while index < lines.Len() {
+        const fields = texts.Split(lines.At(index), 58)
+        index += 1
+        if fields.Len() < 3 || fields.At(0) != name continue
+        const id = texts.ParseUnsigned(fields.At(2), 10, 32) else {
+            return .None
+        }
+        const narrowed = u32.From(id) else {
+            return .None
+        }
+        return .Some(narrowed)
+    }
+    .None
+}
+
+// Whether a process of this user has libgamemodeauto mapped.
+fn usesGameMode(entry String, owner u32) bool {
+    if !allDigits(entry) return false
+    const maps = "/proc/" + entry + "/maps"
+    if processOwner(entry) != owner return false
+    const content = fs.ReadTextSync(maps, 268435456) else {
+        return false
+    }
+    text.Contains(content, "libgamemodeauto.so.0")
+}
+
+// The real user id of a process, from its status file.
+fn processOwner(entry String) u32 {
+    const content = fs.ReadTextSync("/proc/" + entry + "/status", 65536) else {
+        return 4294967295
+    }
+    const lines = texts.Lines(content)
+    var index = 0
+    while index < lines.Len() {
+        const fields = texts.Fields(lines.At(index))
+        index += 1
+        if fields.Len() < 2 || fields.At(0) != "Uid:" continue
+        const id = texts.ParseUnsigned(fields.At(1), 10, 32) else {
+            return 4294967295
+        }
+        const narrowed = u32.From(id) else {
+            return 4294967295
+        }
+        return narrowed
+    }
+    4294967295
+}
+
+// gamemodelist: the processes of $USER that loaded libgamemodeauto, as ps
+// lists them.
+fn gameModeList() i32 {
+    const user = variable("USER")
+    if user == "" {
+        errorLine("$USER variable not defined.")
+        return 1
+    }
+    const proc = fs.IsDirectory("/proc") else {
+        errorLine("ERROR: /proc filesystem missing.  We do not appear to be running on Linux.")
+        return 1
+    }
+    if !proc {
+        errorLine("ERROR: /proc filesystem missing.  We do not appear to be running on Linux.")
+        return 1
+    }
+    var owner u32 = 4294967295
+    match userId(user) {
+        Some(id): {
+            owner = id
+        }
+        None: {}
+    }
+    var pids = ""
+    const entries = sysfiles.Children("/proc")
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        if !usesGameMode(entry, owner) continue
+        if pids != "" {
+            pids = pids + " "
+        }
+        pids = pids + text.Copy(entry)
+    }
+    if pids == "" return 0
+    var arguments = list("-o")
+    arguments.Append("pid,ppid,user,ni,psr,comm")
+    arguments.Append("--pid")
+    arguments.Append($pids)
+    foreground("ps", arguments)
+}
+
+// Whether a text holds a part, where a dot in the part stands for any
+// byte, as grep reads it.
+fn holdsPattern(value String, part String) bool {
+    const size = text.ByteLen(value)
+    const length = text.ByteLen(part)
+    if length > size return false
+    var start u64 = 0
+    while start + length <= size {
+        var at u64 = 0
+        while at < length {
+            const wanted = texts.ByteAt(part, at)
+            if wanted != 46 && wanted != texts.ByteAt(value, start + at) break
+            at += 1
+        }
+        if at == length return true
+        start += 1
+    }
+    false
+}
+
+// mangohud PROGRAM...: runs a program with the MangoHud overlay.
+fn mangoHud(name String, given texts.List) i32 {
+    if given.Len() == 0 {
+        out("ERROR: No program supplied")
+        out("")
+        out("Usage: " + name + " <program>")
+        return 1
+    }
+    if given.At(0) == "--version" {
+        out("v0.8.4")
+        return 0
+    }
+    var program = texts.NewList()
+    var index = 0
+    if given.At(0) == "--dlsym" {
+        index = 1
+    }
+    while index < given.Len() {
+        program.Append(text.Copy(given.At(index)))
+        index += 1
+    }
+    const commandLine = texts.Join(program, " ")
+    var disable = false
+    var excluded = list("cs2.sh")
+    excluded.Append("RiseOfTheTombRaider.sh")
+    index = 0
+    while index < excluded.Len() {
+        if holdsPattern(commandLine, excluded.At(index)) {
+            disable = true
+        }
+        index += 1
+    }
+    if disable return replaceWith("env", joined(list("MANGOHUD=1"), program), texts.NewList())
+    const library = "/usr/$LIB/mangohud/libMangoHud_shim.so"
+    var preload = variable("LD_PRELOAD")
+    if !text.Contains(":" + preload + ":", ":" + library + ":") {
+        if preload != "" {
+            preload = preload + ":"
+        }
+        preload = preload + library
+    }
+    var all = list("MANGOHUD=1")
+    all.Append("LD_PRELOAD=" + preload)
+    replaceWith("env", joined(all, program), texts.NewList())
+}

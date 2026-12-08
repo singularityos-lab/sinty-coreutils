@@ -1,0 +1,64 @@
+package coreutils
+
+import linux
+import std.bytes
+import std.fs
+import std.text
+
+fn readAll(path String) Result<String, String> {
+    const content = fs.ReadTextSync(path, 268435456) else {
+        return .Err(path + ": cannot read")
+    }
+    .Ok(content)
+}
+
+// Writes a text to a file, replacing it or adding to its end.
+fn writeText(path String, content String, append bool) bool {
+    var flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
+    if append {
+        flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.AppendFlag()
+    }
+    const descriptor = linux.OpenFile(path, flags, 384) else {
+        return false
+    }
+    const written = linux.WriteAll(descriptor, bytes.FromText(content))
+    linux.CloseDescriptor(descriptor)
+    match written {
+        Ok: true
+        Err(_): false
+    }
+}
+
+// Whether a path names a regular file, following links, as test -f does.
+fn isRegularFile(path String) bool {
+    const found = linux.Status(path) else {
+        return false
+    }
+    (found.Mode & 61440) == 32768
+}
+
+fn readable(path String) bool {
+    const descriptor = linux.OpenToRead(path) else {
+        return false
+    }
+    linux.CloseDescriptor(descriptor)
+    true
+}
+
+// A new empty file in $TMPDIR, or /tmp when it is unset or relative.
+fn scratchFile(prefix String) String {
+    var directory = variable("TMPDIR")
+    if !text.StartsWith(directory, "/") {
+        directory = "/tmp"
+    }
+    const made = fs.CreateTempFile(directory, prefix) else {
+        errorLine(prefix + ": cannot create a temporary file")
+        return ""
+    }
+    made
+}
+
+fn removeScratch(path String) void {
+    if path == "" return
+    discard fs.RemoveFile(path)
+}
