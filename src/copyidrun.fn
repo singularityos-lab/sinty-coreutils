@@ -72,17 +72,17 @@ fn runWithText(arguments texts.List, input String, scratch String, output i32, e
 
 // What a program prints on its standard output, errors left on the
 // terminal.
-fn standardOutput(arguments texts.List, scratch String) Captured {
+fn standardOutput(arguments texts.List, scratch String) capturedRun {
     const file = scratch + "/output"
     const flags = linux.WriteOnlyFlag() | linux.CreateFlag() | linux.TruncateFlag()
     const descriptor = linux.OpenFile(file, flags, 384) else {
-        return Captured { Code = 1 Output = "" }
+        return capturedRun { code = 1 output = "" }
     }
     const code = runStreams(arguments, 0, descriptor, 2)
     linux.CloseDescriptor(descriptor)
     const content = contentOrEmpty(file)
     discard fs.RemoveFile(file)
-    Captured { Code = code Output = content }
+    capturedRun { code = code output = content }
 }
 
 // The text without its trailing newlines, as command substitution leaves

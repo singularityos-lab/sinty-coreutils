@@ -46,7 +46,7 @@ fn resolvconfUsage(name String) String {
         "                   /etc/resolvconf.conf"
 }
 
-fn newResolver(shown String) Resolver {
+fn newResolver(shown String) resolverState {
     var sysConfDir = "/etc"
     var settings = emptySettings()
     var interfaceOrder = "lo lo[0-9]*"
@@ -67,20 +67,20 @@ fn newResolver(shown String) Resolver {
     if varDir == "" {
         varDir = "/run/resolvconf"
     }
-    Resolver {
-        Shown = text.Copy(shown)
-        LocalNameservers = setting(settings, "local_nameservers", "127.* 0.0.0.0 255.255.255.255 ::1")
-        DynamicOrder = setting(settings, "dynamic_order", "tap[0-9]* tun[0-9]* vpn vpn[0-9]* wg[0-9]* ppp[0-9]* ippp[0-9]*")
-        NameServerBlacklist = setting(settings, "name_server_blacklist", "0.0.0.0")
-        InterfaceOrder = interfaceOrder
-        Settings = settings
-        SysConfDir = sysConfDir
-        VarDir = varDir
-        Force = false
-        Exclusive = variable("IF_EXCLUSIVE")
-        Metric = variable("IF_METRIC")
-        Private = variable("IF_PRIVATE")
-        AllInterfaces = false
+    resolverState {
+        shown = text.Copy(shown)
+        localNameservers = setting(settings, "local_nameservers", "127.* 0.0.0.0 255.255.255.255 ::1")
+        dynamicOrder = setting(settings, "dynamic_order", "tap[0-9]* tun[0-9]* vpn vpn[0-9]* wg[0-9]* ppp[0-9]* ippp[0-9]*")
+        nameServerBlacklist = setting(settings, "name_server_blacklist", "0.0.0.0")
+        interfaceOrder = interfaceOrder
+        settings = settings
+        sysConfDir = sysConfDir
+        varDir = varDir
+        force = false
+        exclusive = variable("IF_EXCLUSIVE")
+        metric = variable("IF_METRIC")
+        privateMode = variable("IF_PRIVATE")
+        allInterfaces = false
     }
 }
 
@@ -94,12 +94,12 @@ fn Chomped(value String) String {
 }
 
 // The verb and options getopts found.
-struct ResolvRequest {
-    Command String
-    Interface String
-    Rest texts.List
-    ConfigurationOnly bool
-    Stop i32
+struct resolvRequest {
+    operation String
+    interfaceName String
+    rest texts.List
+    configurationOnly bool
+    stop i32
 }
 
 fn optionTakesArgument(option String) bool {
@@ -110,13 +110,13 @@ fn knownOption(option String) bool {
     text.Contains("aCcDdfhIilmpRruvVx", option)
 }
 
-fn readResolvOptions(&resolver Resolver, given texts.List) ResolvRequest {
-    var request = ResolvRequest {
-        Command = ""
-        Interface = ""
-        Rest = texts.NewList()
-        ConfigurationOnly = false
-        Stop = -1
+fn readResolvOptions(&resolver resolverState, given texts.List) resolvRequest {
+    var request = resolvRequest {
+        operation = ""
+        interfaceName = ""
+        rest = texts.NewList()
+        configurationOnly = false
+        stop = -1
     }
     var index = 0
     while index < given.Len() {
@@ -132,8 +132,8 @@ fn readResolvOptions(&resolver Resolver, given texts.List) ResolvRequest {
             const option = texts.Slice(word, at, at + 1)
             at += 1
             if !knownOption(option) {
-                errorLine(resolver.Shown + ": illegal option -- " + option)
-                request.Stop = 1
+                errorLine(resolver.shown + ": illegal option -- " + option)
+                request.stop = 1
                 return request
             }
             var argument = ""
@@ -144,8 +144,8 @@ fn readResolvOptions(&resolver Resolver, given texts.List) ResolvRequest {
                 }
                 if argument == "" {
                     if index >= given.Len() {
-                        errorLine(resolver.Shown + ": option requires an argument -- " + option)
-                        request.Stop = 1
+                        errorLine(resolver.shown + ": option requires an argument -- " + option)
+                        request.stop = 1
                         return request
                     }
                     argument = text.Copy(given.At(index))
@@ -153,51 +153,51 @@ fn readResolvOptions(&resolver Resolver, given texts.List) ResolvRequest {
                 }
             }
             applyOption(&resolver, &request, option, argument)
-            if request.Stop >= 0 return request
+            if request.stop >= 0 return request
         }
     }
     while index < given.Len() {
-        request.Rest.Append(text.Copy(given.At(index)))
+        request.rest.Append(text.Copy(given.At(index)))
         index += 1
     }
     request
 }
 
-fn applyOption(&resolver Resolver, &request ResolvRequest, option String, argument String) void {
+fn applyOption(&resolver resolverState, &request resolvRequest, option String, argument String) void {
     if option == "f" {
-        resolver.Force = true
+        resolver.force = true
         return
     }
     if option == "h" {
-        out(resolvconfUsage(baseName(resolver.Shown)))
-        request.Stop = 0
+        out(resolvconfUsage(baseName(resolver.shown)))
+        request.stop = 0
         return
     }
     if option == "m" {
-        resolver.Metric = text.Copy(argument)
+        resolver.metric = text.Copy(argument)
         return
     }
     if option == "p" {
-        resolver.Private = "1"
+        resolver.privateMode = "1"
         return
     }
     if option == "x" {
-        resolver.Exclusive = "1"
+        resolver.exclusive = "1"
         return
     }
     if option == "V" {
-        request.ConfigurationOnly = true
-        if resolver.LocalNameservers == "127.* 0.0.0.0 255.255.255.255 ::1" {
-            resolver.LocalNameservers = ""
+        request.configurationOnly = true
+        if resolver.localNameservers == "127.* 0.0.0.0 255.255.255.255 ::1" {
+            resolver.localNameservers = ""
         }
         return
     }
-    request.Command = text.Copy(option)
-    request.Interface = text.Copy(argument)
+    request.operation = text.Copy(option)
+    request.interfaceName = text.Copy(argument)
 }
 
-fn usageError(resolver Resolver, message String) i32 {
-    out(resolvconfUsage(baseName(resolver.Shown)))
+fn usageError(resolver resolverState, message String) i32 {
+    out(resolvconfUsage(baseName(resolver.shown)))
     out("")
     errorLine(message)
     1
@@ -213,44 +213,44 @@ fn resolvConf(shown String, given texts.List) i32 {
     }
     var resolver = newResolver(shown)
     const request = readResolvOptions(&resolver, given)
-    if request.Stop >= 0 return request.Stop
-    var arguments = text.Copy(request.Interface)
-    if request.Rest.Len() > 0 {
+    if request.stop >= 0 return request.stop
+    var arguments = text.Copy(request.interfaceName)
+    if request.rest.Len() > 0 {
         if arguments != "" {
             arguments = arguments + " "
         }
-        arguments = arguments + texts.Join(request.Rest, " ")
+        arguments = arguments + texts.Join(request.rest, " ")
     }
-    const verb = text.Copy(request.Command)
+    const verb = text.Copy(request.operation)
     if verb == "I" return initStateDir(resolver)
-    if verb == "D" return makeConfigDirectories(request.Rest)
+    if verb == "D" return makeConfigDirectories(request.rest)
     if verb == "l" || verb == "i" {
-        resolver.AllInterfaces = true
+        resolver.allInterfaces = true
         const listing = listResolv(resolver, verb == "i", arguments)
-        discard io.WriteStdoutText(listing.Output)
-        return listing.Code
+        discard io.WriteStdoutText(listing.output)
+        return listing.code
     }
     if verb == "r" || verb == "R" return restartRequest(resolver, verb, arguments)
-    if verb == "v" || request.ConfigurationOnly {
-        printVars(makeVars(resolver, request.Interface, request.ConfigurationOnly))
+    if verb == "v" || request.configurationOnly {
+        printVars(makeVars(resolver, request.interfaceName, request.configurationOnly))
         return 0
     }
     if verb == "a" || verb == "d" || verb == "C" || verb == "c" {
-        if request.Interface == "" return errorExit("Interface not specified")
+        if request.interfaceName == "" return errorExit("Interface not specified")
     }
     if verb != "a" && verb != "d" && verb != "C" && verb != "c" && verb != "u" {
         if verb != "" && verb != "h" {
             return usageError(resolver, "Unknown option " + verb)
         }
-        out(resolvconfUsage(baseName(resolver.Shown)))
+        out(resolvconfUsage(baseName(resolver.shown)))
         return 0
     }
     if verb == "a" {
-        const refused = refusedInterfaceName(request.Interface)
+        const refused = refusedInterfaceName(request.interfaceName)
         if refused != "" return errorExit(refused)
         if linux.IsTerminal(0) return errorExit("No file given via stdin")
     }
-    changeState(resolver, verb, request.Interface, arguments)
+    changeState(resolver, verb, request.interfaceName, arguments)
 }
 
 fn errorExit(message String) i32 {
@@ -281,12 +281,12 @@ fn refusedInterfaceName(name String) String {
     ""
 }
 
-fn initStateDir(resolver Resolver) i32 {
-    if !isDirectoryPath(resolver.VarDir) return 0
-    const entries = sysfiles.Children(resolver.VarDir)
+fn initStateDir(resolver resolverState) i32 {
+    if !isDirectoryPath(resolver.varDir) return 0
+    const entries = sysfiles.Children(resolver.varDir)
     var index = 0
     while index < entries.Len() {
-        const path = resolver.VarDir + "/" + entries.At(index)
+        const path = resolver.varDir + "/" + entries.At(index)
         index += 1
         removeTree(path)
     }
@@ -323,7 +323,7 @@ fn executable(path String) bool {
     found
 }
 
-fn restartRequest(resolver Resolver, verb String, arguments String) i32 {
+fn restartRequest(resolver resolverState, verb String, arguments String) i32 {
     const systemctl = systemctlPath()
     if systemctl == "" {
         errorLine("could not detect a useable init system")

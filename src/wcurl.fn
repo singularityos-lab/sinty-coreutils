@@ -5,14 +5,14 @@ import std.text
 import texts
 
 // The settings one wcurl run collects from its arguments.
-struct Wcurl {
-    Name String
-    CurlOptions String
-    Urls String
-    OutputPath String
-    UserOutput bool
-    DryRun bool
-    Decode bool
+struct wcurlSettings {
+    name String
+    curlOptions String
+    urls String
+    outputPath String
+    userOutput bool
+    dryRun bool
+    decode bool
 }
 
 fn isHexDigit(byte u64, digits String) bool {
@@ -112,7 +112,7 @@ fn curlVersion() texts.List {
     var asked = list("curl")
     asked.Append("--version")
     const shown = captured(asked)
-    const lines = texts.Lines(shown.Output)
+    const lines = texts.Lines(shown.output)
     var numbers = list("-1")
     numbers.Append("-1")
     if lines.Len() == 0 return numbers
@@ -149,7 +149,7 @@ fn encodedUrl(value String) String {
     texts.Replace(withoutTrailingNewlines(value), " ", "%20")
 }
 
-fn wcurlRun(settings Wcurl) i32 {
+fn wcurlRun(settings wcurlSettings) i32 {
     const version = curlVersion()
     const major = versionNumber(version.At(0))
     const minor = versionNumber(version.At(1))
@@ -170,7 +170,7 @@ fn wcurlRun(settings Wcurl) i32 {
             parallel = "--parallel"
         }
     }
-    const urls = splitAndExpand(settings.Urls)
+    const urls = splitAndExpand(settings.urls)
     if urls.Len() < 2 {
         parallel = ""
     }
@@ -181,9 +181,9 @@ fn wcurlRun(settings Wcurl) i32 {
     while index < urls.Len() {
         const url = urls.At(index)
         index += 1
-        var output = text.Copy(settings.OutputPath)
-        if !settings.UserOutput {
-            output = urlFilename(url, settings.Decode)
+        var output = text.Copy(settings.outputPath)
+        if !settings.userOutput {
+            output = urlFilename(url, settings.decode)
             if output == "" {
                 output = "index.html"
             }
@@ -193,11 +193,11 @@ fn wcurlRun(settings Wcurl) i32 {
         appendWords(&arguments, noClobber)
         arguments.Append("--output")
         arguments.Append(text.Copy(output))
-        arguments = joined(arguments, splitAndExpand(settings.CurlOptions))
+        arguments = joined(arguments, splitAndExpand(settings.curlOptions))
         arguments.Append(text.Copy(url))
         next = "--next"
     }
-    if settings.DryRun {
+    if settings.dryRun {
         var line = 0
         while line < arguments.Len() {
             out(arguments.At(line))
@@ -208,64 +208,64 @@ fn wcurlRun(settings Wcurl) i32 {
     replaceWith("curl", tail(arguments), texts.NewList())
 }
 
-fn wcurlMissing(settings Wcurl) i32 {
-    errorLine(settings.Name + ": 1: parameter not set")
+fn wcurlMissing(settings wcurlSettings) i32 {
+    errorLine(settings.name + ": 1: parameter not set")
     2
 }
 
 // wcurl: downloads URLs with curl under the names they carry.
 fn wcurl(shown String, given texts.List) i32 {
-    var settings = Wcurl {
-        Name = baseName(shown)
-        CurlOptions = ""
-        Urls = ""
-        OutputPath = ""
-        UserOutput = false
-        DryRun = false
-        Decode = true
+    var settings = wcurlSettings {
+        name = baseName(shown)
+        curlOptions = ""
+        urls = ""
+        outputPath = ""
+        userOutput = false
+        dryRun = false
+        decode = true
     }
     var index = 0
     while index < given.Len() && given.At(index) != "" {
         const word = given.At(index)
         index += 1
         if text.StartsWith(word, "--curl-options=") {
-            settings.CurlOptions = settings.CurlOptions + " " +
+            settings.curlOptions = settings.curlOptions + " " +
                 withoutTrailingNewlines(texts.Slice(word, 15, text.ByteLen(word)))
             continue
         }
         if word == "--curl-options" {
             if index >= given.Len() return wcurlMissing(settings)
-            settings.CurlOptions = settings.CurlOptions + " " + given.At(index)
+            settings.curlOptions = settings.curlOptions + " " + given.At(index)
             index += 1
             continue
         }
         if word == "--dry-run" {
-            settings.DryRun = true
+            settings.dryRun = true
             continue
         }
         if text.StartsWith(word, "--output=") {
-            settings.UserOutput = true
-            settings.OutputPath = withoutTrailingNewlines(texts.Slice(word, 9, text.ByteLen(word)))
+            settings.userOutput = true
+            settings.outputPath = withoutTrailingNewlines(texts.Slice(word, 9, text.ByteLen(word)))
             continue
         }
         if word == "-o" || word == "-O" || word == "--output" {
             if index >= given.Len() return wcurlMissing(settings)
-            settings.UserOutput = true
-            settings.OutputPath = text.Copy(given.At(index))
+            settings.userOutput = true
+            settings.outputPath = text.Copy(given.At(index))
             index += 1
             continue
         }
         if text.StartsWith(word, "-o") || text.StartsWith(word, "-O") {
-            settings.UserOutput = true
-            settings.OutputPath = withoutTrailingNewlines(texts.Slice(word, 2, text.ByteLen(word)))
+            settings.userOutput = true
+            settings.outputPath = withoutTrailingNewlines(texts.Slice(word, 2, text.ByteLen(word)))
             continue
         }
         if word == "--no-decode-filename" {
-            settings.Decode = false
+            settings.decode = false
             continue
         }
         if word == "-h" || word == "--help" {
-            wcurlUsage(settings.Name)
+            wcurlUsage(settings.name)
             return 0
         }
         if word == "-V" || word == "--version" {
@@ -274,7 +274,7 @@ fn wcurl(shown String, given texts.List) i32 {
         }
         if word == "--" {
             while index < given.Len() {
-                settings.Urls = settings.Urls + " " + encodedUrl(given.At(index))
+                settings.urls = settings.urls + " " + encodedUrl(given.At(index))
                 index += 1
             }
             continue
@@ -283,9 +283,9 @@ fn wcurl(shown String, given texts.List) i32 {
             errorLine("Unknown option: '" + word + "'.")
             return 1
         }
-        settings.Urls = settings.Urls + " " + encodedUrl(word)
+        settings.urls = settings.urls + " " + encodedUrl(word)
     }
-    if settings.Urls == "" {
+    if settings.urls == "" {
         errorLine("You must provide at least one URL to download.")
         return 1
     }

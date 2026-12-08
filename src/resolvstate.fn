@@ -18,7 +18,7 @@ fn removePath(path String) void {
 
 // Takes the lock directory, waiting for another resolvconf as the
 // original does; false when it timed out.
-fn takeLock(resolver Resolver) bool {
+fn takeLock(resolver resolverState) bool {
     const lock = lockDir(resolver)
     var remaining = 10
     var noPids = 5
@@ -72,7 +72,7 @@ fn removeTree(path String) void {
     discard fs.RemoveTree(path, 1048576, 128)
 }
 
-fn releaseLock(resolver Resolver) void {
+fn releaseLock(resolver resolverState) void {
     removeTree(lockDir(resolver))
 }
 
@@ -86,16 +86,16 @@ fn ensureDirectory(path String) bool {
 
 // -a, -d, -C, -c and -u: changes the state, then runs the subscribers when
 // anything changed.
-fn changeState(resolver Resolver, verb String, name String, arguments String) i32 {
-    if !isDirectoryPath(resolver.VarDir) && !sysfiles.MakeDirectories(resolver.VarDir) {
-        return errorExit("Failed to create needed directory " + resolver.VarDir)
+fn changeState(resolver resolverState, verb String, name String, arguments String) i32 {
+    if !isDirectoryPath(resolver.varDir) && !sysfiles.MakeDirectories(resolver.varDir) {
+        return errorExit("Failed to create needed directory " + resolver.varDir)
     }
     if !isDirectoryPath(interfaceDir(resolver)) {
         if !sysfiles.MakeDirectories(interfaceDir(resolver)) {
             return errorExit("Failed to create needed directory " + interfaceDir(resolver))
         }
         if verb == "d" {
-            if resolver.Force return 0
+            if resolver.force return 0
             const names = texts.Fields(arguments)
             var index = 0
             while index < names.Len() {
@@ -105,7 +105,7 @@ fn changeState(resolver Resolver, verb String, name String, arguments String) i3
             return 1
         }
     }
-    if !linux.Writable(resolver.VarDir) return errorExit("Cannot write to " + lockDir(resolver))
+    if !linux.Writable(resolver.varDir) return errorExit("Cannot write to " + lockDir(resolver))
     var resolv = ""
     if verb == "a" {
         const typed = io.ReadStdinBytes(16777216) else {
@@ -131,7 +131,7 @@ fn changeState(resolver Resolver, verb String, name String, arguments String) i3
 // Applies one change: 0 when subscribers must run, -1 when nothing
 // changed, and the exit code plus one when it stops here.
 fn applyChange(
-    resolver Resolver,
+    resolver resolverState,
     verb String,
     name String,
     arguments String,
@@ -144,7 +144,7 @@ fn applyChange(
     0
 }
 
-fn addInterface(resolver Resolver, name String, resolv String) i32 {
+fn addInterface(resolver resolverState, name String, resolv String) i32 {
     const file = interfaceDir(resolver) + "/" + name
     var changed = false
     var changedFile = true
@@ -160,8 +160,8 @@ fn addInterface(resolver Resolver, name String, resolv String) i32 {
     }
     const oldMetrics = metricEntries(resolver, name)
     var newMetric = ""
-    if resolver.Metric != "" {
-        var padded = text.Copy(resolver.Metric)
+    if resolver.metric != "" {
+        var padded = text.Copy(resolver.metric)
         while text.ByteLen(padded) <= 6 {
             padded = "0" + padded
         }
@@ -192,9 +192,9 @@ fn addInterface(resolver Resolver, name String, resolv String) i32 {
     0
 }
 
-fn markPrivate(resolver Resolver, name String) bool {
+fn markPrivate(resolver resolverState, name String) bool {
     const directory = privateDir(resolver)
-    if truthy(resolver.Private) {
+    if truthy(resolver.privateMode) {
         if !ensureDirectory(directory) return false
         const fresh = !existsIn(directory, name)
         discard writeMarker(directory + "/" + name)
@@ -205,7 +205,7 @@ fn markPrivate(resolver Resolver, name String) bool {
     true
 }
 
-fn markExclusive(resolver Resolver, name String) bool {
+fn markExclusive(resolver resolverState, name String) bool {
     const directory = exclusiveDir(resolver)
     const entries = entriesOf(directory)
     var old = ""
@@ -222,7 +222,7 @@ fn markExclusive(resolver Resolver, name String) bool {
             old = text.Copy(entry)
         }
     }
-    if !truthy(resolver.Exclusive) {
+    if !truthy(resolver.exclusive) {
         if old == "" return false
         removePath(directory + "/" + old)
         return true
@@ -250,7 +250,7 @@ fn decimalOf(value String) u64 {
     parsed
 }
 
-fn deleteInterfaces(resolver Resolver, arguments String) i32 {
+fn deleteInterfaces(resolver resolverState, arguments String) i32 {
     var changed = false
     const names = texts.Fields(arguments)
     var index = 0
@@ -260,7 +260,7 @@ fn deleteInterfaces(resolver Resolver, arguments String) i32 {
         if existsIn(interfaceDir(resolver), name) {
             changed = true
         }
-        if !existsIn(interfaceDir(resolver), name) && !resolver.Force {
+        if !existsIn(interfaceDir(resolver), name) && !resolver.force {
             errorLine("No resolv.conf for interface " + name)
         }
         removePath(interfaceDir(resolver) + "/" + name)
@@ -281,11 +281,11 @@ fn deleteInterfaces(resolver Resolver, arguments String) i32 {
         }
     }
     if changed return 0
-    if resolver.Force return 1
+    if resolver.force return 1
     2
 }
 
-fn deprecateInterfaces(resolver Resolver, arguments String) i32 {
+fn deprecateInterfaces(resolver resolverState, arguments String) i32 {
     const directory = deprecatedDir(resolver)
     if !isDirectoryPath(directory) {
         discard madeDirectory(directory)
@@ -304,7 +304,7 @@ fn deprecateInterfaces(resolver Resolver, arguments String) i32 {
     - 1
 }
 
-fn restoreInterfaces(resolver Resolver, arguments String) i32 {
+fn restoreInterfaces(resolver resolverState, arguments String) i32 {
     const directory = deprecatedDir(resolver)
     if !isDirectoryPath(directory) return 0
     var changed = false
@@ -323,14 +323,14 @@ fn restoreInterfaces(resolver Resolver, arguments String) i32 {
 
 // Runs the subscribers in the resolvconf library directory: libc is built
 // in; the others serve daemons that read their own configuration.
-fn runSubscribers(resolver Resolver, verb String, name String) i32 {
-    if !truthy(settingOr(resolver.Settings, "resolvconf", "YES")) return 0
+fn runSubscribers(resolver resolverState, verb String, name String) i32 {
+    if !truthy(settingOr(resolver.settings, "resolvconf", "YES")) return 0
     if systemctlPath() == "" {
         errorLine("could not detect a useable init system")
     }
     const vars = makeVars(resolver, "", false)
     var code i32 = 0
-    if truthy(settingOr(resolver.Settings, "libc", "YES")) {
+    if truthy(settingOr(resolver.settings, "libc", "YES")) {
         code += libcSubscriber(resolver, vars)
     }
     var others = list("dnsmasq_conf")
@@ -342,8 +342,8 @@ fn runSubscribers(resolver Resolver, verb String, name String) i32 {
     while index < others.Len() {
         const key = others.At(index)
         index += 1
-        if setting(resolver.Settings, key, "") != "" {
-            errorLine(resolver.Shown + ": " + key + " is set, but that subscriber is not available")
+        if setting(resolver.settings, key, "") != "" {
+            errorLine(resolver.shown + ": " + key + " is set, but that subscriber is not available")
             code += 1
         }
     }

@@ -6,13 +6,13 @@ import texts
 
 // The NAME=value assignments of a configuration written as shell
 // variables, the form resolvconf.conf takes.
-struct Settings {
-    Keys texts.List
-    Values texts.List
+struct shellSettings {
+    keys texts.List
+    values texts.List
 }
 
-fn emptySettings() Settings {
-    Settings { Keys = texts.NewList() Values = texts.NewList() }
+fn emptySettings() shellSettings {
+    shellSettings { keys = texts.NewList() values = texts.NewList() }
 }
 
 fn isNameByte(byte u64, first bool) bool {
@@ -62,7 +62,7 @@ fn assignedValue(line String, start u64) String {
     value
 }
 
-fn readSettings(path String) Settings {
+fn readSettings(path String) shellSettings {
     var settings = emptySettings()
     const content = fs.ReadTextSync(path, 1048576) else {
         return settings
@@ -78,39 +78,39 @@ fn readSettings(path String) Settings {
             at += 1
         }
         if at == 0 || at >= text.ByteLen(line) || texts.ByteAt(line, at) != 61 continue
-        settings.Keys.Append(texts.Slice(line, 0, at))
-        settings.Values.Append(assignedValue(line, at + 1))
+        settings.keys.Append(texts.Slice(line, 0, at))
+        settings.values.Append(assignedValue(line, at + 1))
     }
     settings
 }
 
 // The last value given to a name, or the fallback when it is not set.
-fn setting(settings Settings, name String, fallback String) String {
+fn setting(settings shellSettings, name String, fallback String) String {
     var found = text.Copy(fallback)
     var index = 0
-    while index < settings.Keys.Len() {
-        if settings.Keys.At(index) == name {
-            found = text.Copy(settings.Values.At(index))
+    while index < settings.keys.Len() {
+        if settings.keys.At(index) == name {
+            found = text.Copy(settings.values.At(index))
         }
         index += 1
     }
     found
 }
 
-fn hasSetting(settings Settings, name String) bool {
-    settings.Keys.Contains(name)
+fn hasSetting(settings shellSettings, name String) bool {
+    settings.keys.Contains(name)
 }
 
 // ${name:=fallback}: the value, or the fallback when unset or empty.
-fn settingOr(settings Settings, name String, fallback String) String {
+fn settingOr(settings shellSettings, name String, fallback String) String {
     const value = setting(settings, name, "")
     if value == "" return text.Copy(fallback)
     value
 }
 
-fn setSetting(&settings Settings, name String, value String) void {
-    settings.Keys.Append(text.Copy(name))
-    settings.Values.Append(text.Copy(value))
+fn setSetting(&settings shellSettings, name String, value String) void {
+    settings.keys.Append(text.Copy(name))
+    settings.values.Append(text.Copy(value))
 }
 
 // Whether a value says yes the way resolvconf reads it.

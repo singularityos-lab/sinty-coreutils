@@ -7,45 +7,45 @@ import texts
 
 // A wg-quick configuration: what wg setconf reads, plus the [Interface]
 // keys wg-quick handles itself.
-struct WgQuick {
-    Program String
-    ConfigFile String
-    Interface String
-    WgConfig String
-    Addresses texts.List
-    Mtu String
-    Dns texts.List
-    DnsSearch texts.List
-    Table String
-    PreUp texts.List
-    PostUp texts.List
-    PreDown texts.List
-    PostDown texts.List
-    SaveConfig bool
-    HaveSetDns bool
-    HaveSetFirewall bool
-    Failed i32
+struct wgQuickState {
+    program String
+    configFile String
+    interfaceName String
+    wgConfig String
+    addresses texts.List
+    mtu String
+    dns texts.List
+    dnsSearch texts.List
+    table String
+    preUp texts.List
+    postUp texts.List
+    preDown texts.List
+    postDown texts.List
+    saveConfig bool
+    haveSetDns bool
+    haveSetFirewall bool
+    failed i32
 }
 
-fn newWgQuick(program String) WgQuick {
-    WgQuick {
-        Program = text.Copy(program)
-        ConfigFile = ""
-        Interface = ""
-        WgConfig = ""
-        Addresses = texts.NewList()
-        Mtu = ""
-        Dns = texts.NewList()
-        DnsSearch = texts.NewList()
-        Table = ""
-        PreUp = texts.NewList()
-        PostUp = texts.NewList()
-        PreDown = texts.NewList()
-        PostDown = texts.NewList()
-        SaveConfig = false
-        HaveSetDns = false
-        HaveSetFirewall = false
-        Failed = 0
+fn newWgQuick(program String) wgQuickState {
+    wgQuickState {
+        program = text.Copy(program)
+        configFile = ""
+        interfaceName = ""
+        wgConfig = ""
+        addresses = texts.NewList()
+        mtu = ""
+        dns = texts.NewList()
+        dnsSearch = texts.NewList()
+        table = ""
+        preUp = texts.NewList()
+        postUp = texts.NewList()
+        preDown = texts.NewList()
+        postDown = texts.NewList()
+        saveConfig = false
+        haveSetDns = false
+        haveSetFirewall = false
+        failed = 0
     }
 }
 
@@ -66,8 +66,8 @@ fn isInterfaceName(name String) bool {
     true
 }
 
-fn wgDie(wg WgQuick, message String) i32 {
-    errorLine(wg.Program + ": " + message)
+fn wgDie(wg wgQuickState, message String) i32 {
+    errorLine(wg.program + ": " + message)
     1
 }
 
@@ -97,7 +97,7 @@ fn isDnsServer(value String) bool {
 
 // Parses the configuration the way parse_options does; nonzero when it
 // stops wg-quick.
-fn parseWgOptions(&wg WgQuick, given String) i32 {
+fn parseWgOptions(&wg wgQuickState, given String) i32 {
     var file = text.Copy(given)
     if isInterfaceName(file) {
         file = "/etc/wireguard/" + file + ".conf"
@@ -110,12 +110,12 @@ fn parseWgOptions(&wg WgQuick, given String) i32 {
     const resolved = linux.ResolvePath(file) else {
         return wgDie(wg, "`" + file + "' does not exist")
     }
-    wg.ConfigFile = text.Copy(resolved)
+    wg.configFile = text.Copy(resolved)
     const directory = texts.Slice(resolved, 0, text.ByteLen(resolved) - text.ByteLen(baseName(resolved)) - 1)
     if (permissionBits(resolved) & permissionBits(directory) & 7) != 0 {
         errorLine("Warning: `" + resolved + "' is world accessible")
     }
-    wg.Interface = texts.Slice(base, 0, text.ByteLen(base) - 5)
+    wg.interfaceName = texts.Slice(base, 0, text.ByteLen(base) - 5)
     const content = fs.ReadTextSync(resolved, 16777216) else {
         return wgDie(wg, "`" + resolved + "' does not exist")
     }
@@ -147,21 +147,21 @@ fn parseWgOptions(&wg WgQuick, given String) i32 {
         }
         if inInterface {
             const handled = wgInterfaceKey(&wg, texts.Lower(key), value)
-            if wg.Failed != 0 return wg.Failed
+            if wg.failed != 0 return wg.failed
             if handled continue
         }
-        wg.WgConfig = wg.WgConfig + line + "\n"
+        wg.wgConfig = wg.wgConfig + line + "\n"
     }
     0
 }
 
-fn wgInterfaceKey(&wg WgQuick, key String, value String) bool {
+fn wgInterfaceKey(&wg wgQuickState, key String, value String) bool {
     if key == "address" {
-        appendWords(&wg.Addresses, texts.Replace(value, ",", " "))
+        appendWords(&wg.addresses, texts.Replace(value, ",", " "))
         return true
     }
     if key == "mtu" {
-        wg.Mtu = text.Copy(value)
+        wg.mtu = text.Copy(value)
         return true
     }
     if key == "dns" {
@@ -171,44 +171,44 @@ fn wgInterfaceKey(&wg WgQuick, key String, value String) bool {
             const entry = all.At(index)
             index += 1
             if isDnsServer(entry) {
-                wg.Dns.Append(text.Copy(entry))
+                wg.dns.Append(text.Copy(entry))
                 continue
             }
-            wg.DnsSearch.Append(text.Copy(entry))
+            wg.dnsSearch.Append(text.Copy(entry))
         }
         return true
     }
     if key == "table" {
-        wg.Table = text.Copy(value)
+        wg.table = text.Copy(value)
         return true
     }
     if key == "preup" {
-        wg.PreUp.Append(text.Copy(value))
+        wg.preUp.Append(text.Copy(value))
         return true
     }
     if key == "predown" {
-        wg.PreDown.Append(text.Copy(value))
+        wg.preDown.Append(text.Copy(value))
         return true
     }
     if key == "postup" {
-        wg.PostUp.Append(text.Copy(value))
+        wg.postUp.Append(text.Copy(value))
         return true
     }
     if key == "postdown" {
-        wg.PostDown.Append(text.Copy(value))
+        wg.postDown.Append(text.Copy(value))
         return true
     }
     if key == "saveconfig" {
         const lowered = texts.Lower(value)
         if lowered == "true" {
-            wg.SaveConfig = true
+            wg.saveConfig = true
             return true
         }
         if lowered == "false" {
-            wg.SaveConfig = false
+            wg.saveConfig = false
             return true
         }
-        wg.Failed = wgDie(wg, "`" + value + "' is neither true nor false")
+        wg.failed = wgDie(wg, "`" + value + "' is neither true nor false")
         return true
     }
     false

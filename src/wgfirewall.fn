@@ -3,8 +3,8 @@ package coreutils
 import std.text
 import texts
 
-fn ruleMarker(wg WgQuick) String {
-    "-m comment --comment \"wg-quick(8) rule for " + wg.Interface + "\""
+fn ruleMarker(wg wgQuickState) String {
+    "-m comment --comment \"wg-quick(8) rule for " + wg.interfaceName + "\""
 }
 
 // The address of an "ip -o addr" line, from its inet or inet6 field.
@@ -23,7 +23,7 @@ fn addressOf(line String) String {
 
 // Routes everything through the tunnel with a fwmark table and keeps
 // replies from bypassing it, as add_default does.
-fn addDefault(&wg WgQuick, network String) i32 {
+fn addDefault(&wg wgQuickState, network String) i32 {
     var table = fwmark(wg)
     if table == "" {
         var number u64 = 51820
@@ -31,7 +31,7 @@ fn addDefault(&wg WgQuick, network String) i32 {
             number += 1
         }
         table = decimalText(number)
-        const code = logged(words("wg set " + wg.Interface + " fwmark " + table))
+        const code = logged(words("wg set " + wg.interfaceName + " fwmark " + table))
         if code != 0 return code
     }
     var family = "-4"
@@ -52,27 +52,27 @@ fn addDefault(&wg WgQuick, network String) i32 {
     route.Append("add")
     route.Append(text.Copy(network))
     route.Append("dev")
-    route.Append(text.Copy(wg.Interface))
+    route.Append(text.Copy(wg.interfaceName))
     route.Append("table")
     route.Append(text.Copy(table))
     code = logged(route)
     if code != 0 return code
     const marker = ruleMarker(wg)
-    const nftable = "wg-quick-" + wg.Interface
+    const nftable = "wg-quick-" + wg.interfaceName
     var restore = "*raw\n"
     var nft = "add table " + pf + " " + nftable + "\n"
     nft = nft + "add chain " + pf + " " + nftable + " preraw { type filter hook prerouting priority -300; }\n"
     nft = nft + "add chain " + pf + " " + nftable + " premangle { type filter hook prerouting priority -150; }\n"
     nft = nft + "add chain " + pf + " " + nftable + " postmangle { type filter hook postrouting priority -150; }\n"
-    const addresses = texts.Lines(capturedText("ip -o " + family + " addr show dev " + wg.Interface))
+    const addresses = texts.Lines(capturedText("ip -o " + family + " addr show dev " + wg.interfaceName))
     var index = 0
     while index < addresses.Len() {
         const address = addressOf(addresses.At(index))
         index += 1
         if address == "" continue
-        restore = restore + "-I PREROUTING ! -i " + wg.Interface + " -d " + address +
+        restore = restore + "-I PREROUTING ! -i " + wg.interfaceName + " -d " + address +
             " -m addrtype ! --src-type LOCAL -j DROP " + marker + "\n"
-        nft = nft + "add rule " + pf + " " + nftable + " preraw iifname != \"" + wg.Interface +
+        nft = nft + "add rule " + pf + " " + nftable + " preraw iifname != \"" + wg.interfaceName +
             "\" " + pf + " daddr " + address + " fib saddr type != local drop\n"
     }
     restore = restore + "COMMIT\n*mangle\n-I POSTROUTING -m mark --mark " + table +
@@ -92,11 +92,11 @@ fn addDefault(&wg WgQuick, network String) i32 {
         code = loggedWithInput(words(iptables + "-restore -n"), restore)
     }
     if code != 0 return code
-    wg.HaveSetFirewall = true
+    wg.haveSetFirewall = true
     0
 }
 
-fn removeFirewall(wg WgQuick) i32 {
+fn removeFirewall(wg wgQuickState) i32 {
     if hasProgram("nft") {
         var nft = ""
         const tables = texts.Lines(capturedText("nft list tables"))
@@ -104,7 +104,7 @@ fn removeFirewall(wg WgQuick) i32 {
         while index < tables.Len() {
             const line = texts.Trim(tables.At(index))
             index += 1
-            if text.EndsWith(line, " wg-quick-" + wg.Interface) {
+            if text.EndsWith(line, " wg-quick-" + wg.interfaceName) {
                 nft = nft + "delete " + line + "\n"
             }
         }
@@ -126,7 +126,7 @@ fn removeFirewall(wg WgQuick) i32 {
     0
 }
 
-fn removeIptablesRules(wg WgQuick, tool String) i32 {
+fn removeIptablesRules(wg wgQuickState, tool String) i32 {
     const marker = ruleMarker(wg)
     var restore = ""
     var found = false
@@ -153,8 +153,8 @@ fn ruleListed(family String, needle String) bool {
 }
 
 // Whether wg reports an allowed IP covering everything, a /0 prefix.
-fn routesEverything(wg WgQuick) bool {
-    const all = texts.Fields(wgShow(wg, "allowed-ips").Output)
+fn routesEverything(wg wgQuickState) bool {
+    const all = texts.Fields(wgShow(wg, "allowed-ips").output)
     var index = 0
     while index < all.Len() {
         if text.EndsWith(all.At(index), "/0") return true
@@ -163,17 +163,17 @@ fn routesEverything(wg WgQuick) bool {
     false
 }
 
-fn deleteInterface(wg WgQuick) i32 {
-    if wg.HaveSetDns {
+fn deleteInterface(wg wgQuickState) i32 {
+    if wg.haveSetDns {
         const code = unsetDns(wg)
         if code != 0 return code
     }
-    if wg.HaveSetFirewall {
+    if wg.haveSetFirewall {
         const code = removeFirewall(wg)
         if code != 0 return code
     }
     const table = fwmark(wg)
-    if (wg.Table == "" || wg.Table == "auto") && table != "" && routesEverything(wg) {
+    if (wg.table == "" || wg.table == "auto") && table != "" && routesEverything(wg) {
         var families = list("-4")
         families.Append("-6")
         var f = 0
@@ -190,5 +190,5 @@ fn deleteInterface(wg WgQuick) i32 {
             }
         }
     }
-    logged(words("ip link delete dev " + wg.Interface))
+    logged(words("ip link delete dev " + wg.interfaceName))
 }

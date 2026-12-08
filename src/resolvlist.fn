@@ -6,66 +6,66 @@ import sysfiles
 import texts
 
 // Where resolvconf keeps its state and how it was asked to run.
-struct Resolver {
-    Shown String
-    Settings Settings
-    SysConfDir String
-    VarDir String
-    Force bool
-    Exclusive String
-    Metric String
-    Private String
-    AllInterfaces bool
-    LocalNameservers String
-    InterfaceOrder String
-    DynamicOrder String
-    NameServerBlacklist String
+struct resolverState {
+    shown String
+    settings shellSettings
+    sysConfDir String
+    varDir String
+    force bool
+    exclusive String
+    metric String
+    privateMode String
+    allInterfaces bool
+    localNameservers String
+    interfaceOrder String
+    dynamicOrder String
+    nameServerBlacklist String
 }
 
-fn copySettings(settings Settings) Settings {
-    Settings { Keys = cloned(settings.Keys) Values = cloned(settings.Values) }
+fn copySettings(settings shellSettings) shellSettings {
+    shellSettings { keys = cloned(settings.keys) values = cloned(settings.values) }
 }
 
-fn copyResolver(resolver Resolver) Resolver {
-    Resolver {
-        Shown = text.Copy(resolver.Shown)
-        Settings = copySettings(resolver.Settings)
-        SysConfDir = text.Copy(resolver.SysConfDir)
-        VarDir = text.Copy(resolver.VarDir)
-        Force = resolver.Force
-        Exclusive = text.Copy(resolver.Exclusive)
-        Metric = text.Copy(resolver.Metric)
-        Private = text.Copy(resolver.Private)
-        AllInterfaces = resolver.AllInterfaces
-        LocalNameservers = text.Copy(resolver.LocalNameservers)
-        InterfaceOrder = text.Copy(resolver.InterfaceOrder)
-        DynamicOrder = text.Copy(resolver.DynamicOrder)
-        NameServerBlacklist = text.Copy(resolver.NameServerBlacklist)
+fn copyResolver(resolver resolverState) resolverState {
+    resolverState {
+        shown = text.Copy(resolver.shown)
+        settings = copySettings(resolver.settings)
+        sysConfDir = text.Copy(resolver.sysConfDir)
+        varDir = text.Copy(resolver.varDir)
+        force = resolver.force
+        exclusive = text.Copy(resolver.exclusive)
+        metric = text.Copy(resolver.metric)
+        privateMode = text.Copy(resolver.privateMode)
+        allInterfaces = resolver.allInterfaces
+        localNameservers = text.Copy(resolver.localNameservers)
+        interfaceOrder = text.Copy(resolver.interfaceOrder)
+        dynamicOrder = text.Copy(resolver.dynamicOrder)
+        nameServerBlacklist = text.Copy(resolver.nameServerBlacklist)
     }
 }
 
-fn interfaceDir(resolver Resolver) String {
-    resolver.VarDir + "/interfaces"
+fn interfaceDir(resolver resolverState) String {
+    resolver.varDir + "/interfaces"
 }
 
-fn metricDir(resolver Resolver) String {
-    resolver.VarDir + "/metrics"
+fn metricDir(resolver resolverState) String {
+    resolver.varDir + "/metrics"
 }
 
-fn privateDir(resolver Resolver) String {
-    resolver.VarDir + "/private"
+fn privateDir(resolver resolverState) String {
+    resolver.varDir + "/private"
 }
 
-fn exclusiveDir(resolver Resolver) String {
-    resolver.VarDir + "/exclusive"
+fn exclusiveDir(resolver resolverState) String {
+    resolver.varDir + "/exclusive"
 }
 
-fn deprecatedDir(resolver Resolver) String {
-    resolver.VarDir + "/deprecated"
+fn deprecatedDir(resolver resolverState) String {
+    resolver.varDir + "/deprecated"
 }
 
-fn lockDir(resolver Resolver) String {
-    resolver.VarDir + "/lock"
+fn lockDir(resolver resolverState) String {
+    resolver.varDir + "/lock"
 }
 
 fn entriesOf(directory String) texts.List {
@@ -85,7 +85,7 @@ fn existsIn(directory String, name String) bool {
 }
 
 // The metric entries of an interface, named "METRIC IFACE".
-fn metricEntries(resolver Resolver, name String) texts.List {
+fn metricEntries(resolver resolverState, name String) texts.List {
     const entries = entriesOf(metricDir(resolver))
     var found = texts.NewList()
     var index = 0
@@ -99,7 +99,7 @@ fn metricEntries(resolver Resolver, name String) texts.List {
     found
 }
 
-fn hasMetric(resolver Resolver, name String) bool {
+fn hasMetric(resolver resolverState, name String) bool {
     metricEntries(resolver, name).Len() == 1
 }
 
@@ -110,7 +110,7 @@ fn afterBlank(entry String) String {
     texts.Slice(entry, text.ByteLen(parts.At(0)) + 1, text.ByteLen(entry))
 }
 
-fn isDeprecated(resolver Resolver, name String) bool {
+fn isDeprecated(resolver resolverState, name String) bool {
     const entries = entriesOf(deprecatedDir(resolver))
     var index = 0
     while index < entries.Len() {
@@ -122,7 +122,7 @@ fn isDeprecated(resolver Resolver, name String) bool {
 }
 
 // The words of a list expanded against the interface directory.
-fn expandedInterfaces(resolver Resolver, words String) texts.List {
+fn expandedInterfaces(resolver resolverState, words String) texts.List {
     const entries = entriesOf(interfaceDir(resolver))
     const all = texts.Fields(words)
     var found = texts.NewList()
@@ -140,7 +140,7 @@ fn expandedInterfaces(resolver Resolver, words String) texts.List {
 }
 
 // The files of NAME:* and NAME.*, the sub-interfaces of an interface.
-fn subInterfaces(resolver Resolver, name String) texts.List {
+fn subInterfaces(resolver resolverState, name String) texts.List {
     const entries = entriesOf(interfaceDir(resolver))
     var found = texts.NewList()
     var index = 0
@@ -163,7 +163,7 @@ fn subInterfaces(resolver Resolver, name String) texts.List {
 }
 
 // The exclusive interface, the newest one marked with -x.
-fn exclusiveInterface(resolver Resolver) String {
+fn exclusiveInterface(resolver resolverState) String {
     const entries = entriesOf(exclusiveDir(resolver))
     var index = 0
     while index < entries.Len() {
@@ -175,10 +175,10 @@ fn exclusiveInterface(resolver Resolver) String {
 }
 
 // Every interface in the order resolvconf weighs them.
-fn orderedInterfaces(resolver Resolver) texts.List {
+fn orderedInterfaces(resolver resolverState) texts.List {
     const directory = interfaceDir(resolver)
     var order = texts.NewList()
-    const fixed = expandedInterfaces(resolver, resolver.InterfaceOrder)
+    const fixed = expandedInterfaces(resolver, resolver.interfaceOrder)
     var index = 0
     while index < fixed.Len() {
         const name = fixed.At(index)
@@ -195,7 +195,7 @@ fn orderedInterfaces(resolver Resolver) texts.List {
             at += 1
         }
     }
-    const dynamic = expandedInterfaces(resolver, resolver.DynamicOrder)
+    const dynamic = expandedInterfaces(resolver, resolver.dynamicOrder)
     index = 0
     while index < dynamic.Len() {
         const name = dynamic.At(index)
@@ -249,7 +249,7 @@ fn orderedInterfaces(resolver Resolver) texts.List {
 // The resolv.conf an interface supplied, under its header; the first line
 // and every line after an empty one lose their surrounding blanks, as
 // read does in the original.
-fn echoResolv(resolver Resolver, name String) Option<String> {
+fn echoResolv(resolver resolverState, name String) Option<String> {
     if name == "" || !isFileIn(interfaceDir(resolver), name) return .None
     const content = fs.ReadTextSync(interfaceDir(resolver) + "/" + name, 16777216) else {
         return .None
@@ -279,26 +279,26 @@ fn echoResolv(resolver Resolver, name String) Option<String> {
 }
 
 // What list_resolv prints and returns.
-struct Listing {
-    Code i32
-    Output String
+struct listingResult {
+    code i32
+    output String
 }
 
-fn interfaceAllowed(resolver Resolver, name String) bool {
-    if resolver.AllInterfaces return true
-    const allowed = texts.Fields(setting(resolver.Settings, "allow_interfaces", ""))
+fn interfaceAllowed(resolver resolverState, name String) bool {
+    if resolver.allInterfaces return true
+    const allowed = texts.Fields(setting(resolver.settings, "allow_interfaces", ""))
     if allowed.Len() > 0 && !allowed.Contains(name) return false
-    const denied = texts.Fields(setting(resolver.Settings, "deny_interfaces", ""))
+    const denied = texts.Fields(setting(resolver.settings, "deny_interfaces", ""))
     !denied.Contains(name)
 }
 
 // Whether the listing keeps only the exclusive interface: asked for with
 // -x, unless that interface is one of the inclusive ones.
-fn exclusiveActive(resolver Resolver) bool {
-    if !truthy(resolver.Exclusive) return false
+fn exclusiveActive(resolver resolverState) bool {
+    if !truthy(resolver.exclusive) return false
     const name = exclusiveInterface(resolver)
     if name == "" return true
-    const inclusive = expandedInterfaces(resolver, setting(resolver.Settings, "inclusive_interfaces", ""))
+    const inclusive = expandedInterfaces(resolver, setting(resolver.settings, "inclusive_interfaces", ""))
     var index = 0
     while index < inclusive.Len() {
         const candidate = inclusive.At(index)
@@ -309,7 +309,7 @@ fn exclusiveActive(resolver Resolver) bool {
 }
 
 // The interfaces the listing covers.
-fn listedInterfaces(resolver Resolver, patterns String) texts.List {
+fn listedInterfaces(resolver resolverState, patterns String) texts.List {
     if patterns != "" return expandedInterfaces(resolver, patterns)
     if exclusiveActive(resolver) {
         const name = exclusiveInterface(resolver)
@@ -319,9 +319,9 @@ fn listedInterfaces(resolver Resolver, patterns String) texts.List {
     orderedInterfaces(resolver)
 }
 
-fn listResolv(resolver Resolver, interfacesOnly bool, patterns String) Listing {
-    if !isDirectoryPath(interfaceDir(resolver)) return Listing { Code = 0 Output = "" }
-    const report = patterns != "" && !resolver.Force
+fn listResolv(resolver resolverState, interfacesOnly bool, patterns String) listingResult {
+    if !isDirectoryPath(interfaceDir(resolver)) return listingResult { code = 0 output = "" }
+    const report = patterns != "" && !resolver.force
     var code i32 = 0
     if exclusiveActive(resolver) || patterns != "" {
         code = 1
@@ -361,7 +361,7 @@ fn listResolv(resolver Resolver, interfacesOnly bool, patterns String) Listing {
         discard builder.Write("\n")
     }
     const output = builder.Finish() else {
-        return Listing { Code = 2 Output = "" }
+        return listingResult { code = 2 output = "" }
     }
-    Listing { Code = code Output = output }
+    listingResult { code = code output = output }
 }

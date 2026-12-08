@@ -8,14 +8,14 @@ import texts
 // The tools that read compressed files: the family is the name's prefix
 // (z for gzip, bz for bzip2, xz and lz for xz, zstd for zstd) and the
 // operation the rest.
-struct Compressed {
-    Name String
-    Shown String
-    Family String
-    Operation String
+struct packedTool {
+    name String
+    shown String
+    family String
+    operation String
 }
 
-fn splitCompressed(name String, shown String) Result<Compressed, String> {
+fn splitCompressed(name String, shown String) Result<packedTool, String> {
     var families = list("zstd")
     families.Append("bz")
     families.Append("xz")
@@ -37,11 +37,11 @@ fn splitCompressed(name String, shown String) Result<Compressed, String> {
         var at = 0
         while at < operations.Len() {
             if operations.At(at) == rest {
-                return .Ok(Compressed {
-                    Name = text.Copy(name)
-                    Shown = text.Copy(shown)
-                    Family = text.Copy(family)
-                    Operation = text.Copy(rest)
+                return .Ok(packedTool {
+                    name = text.Copy(name)
+                    shown = text.Copy(shown)
+                    family = text.Copy(family)
+                    operation = text.Copy(rest)
                 })
             }
             at += 1
@@ -63,8 +63,8 @@ fn compressedTool(name String, shown String, given texts.List) i32 {
     compressedOperation(tool, given)
 }
 
-fn compressedOperation(tool Compressed, given texts.List) i32 {
-    const operation = text.Copy(tool.Operation)
+fn compressedOperation(tool packedTool, given texts.List) i32 {
+    const operation = text.Copy(tool.operation)
     if operation == "grep" || operation == "egrep" || operation == "fgrep" {
         return compressedGrep(tool, given)
     }
@@ -287,45 +287,45 @@ fn isPrefixOf(value String, word String, shortest u64) bool {
 }
 
 // What the command line of a grep tool asks for.
-struct GrepRequest {
-    Arguments texts.List
-    Operands texts.List
-    HavePattern bool
-    ListMatches bool
-    ListMisses bool
-    NoFilename bool
-    WithFilename bool
-    PatternFile String
-    Stop i32
+struct grepRequest {
+    arguments texts.List
+    operands texts.List
+    havePattern bool
+    listMatches bool
+    listMisses bool
+    noFilename bool
+    withFilename bool
+    patternFile String
+    stop i32
 }
 
-fn grepHelp(tool Compressed) String {
-    if tool.Family == "xz" || tool.Family == "lz" {
-        return texts.Replace(texts.Replace(xzgrepUsage(), "${0##*/}", tool.Name), "$0", tool.Shown)
+fn grepHelp(tool packedTool) String {
+    if tool.family == "xz" || tool.family == "lz" {
+        return texts.Replace(texts.Replace(xzgrepUsage(), "${0##*/}", tool.name), "$0", tool.shown)
     }
-    texts.Replace(zgrepUsage(), "$0", tool.Shown)
+    texts.Replace(zgrepUsage(), "$0", tool.shown)
 }
 
-fn grepVersion(tool Compressed) String {
-    if tool.Family == "xz" || tool.Family == "lz" {
-        return texts.Replace(xzgrepVersion(), "$prog", tool.Name)
+fn grepVersion(tool packedTool) String {
+    if tool.family == "xz" || tool.family == "lz" {
+        return texts.Replace(xzgrepVersion(), "$prog", tool.name)
     }
     zgrepVersion()
 }
 
 // Copies patterns that come from standard input or a pipe to a file, as
 // standard input carries the data.
-fn keepPatterns(&request GrepRequest, source String) bool {
+fn keepPatterns(&request grepRequest, source String) bool {
     const content = patternsFrom(source) else {
         errorLine(source + ": No such file or directory")
         return false
     }
-    if request.PatternFile == "" {
-        request.PatternFile = scratchFile("zgrep")
-        if request.PatternFile == "" return false
-        return writeText(request.PatternFile, content, false)
+    if request.patternFile == "" {
+        request.patternFile = scratchFile("zgrep")
+        if request.patternFile == "" return false
+        return writeText(request.patternFile, content, false)
     }
-    writeText(request.PatternFile, content, true)
+    writeText(request.patternFile, content, true)
 }
 
 fn patternsFrom(source String) Result<String, String> {
@@ -338,17 +338,17 @@ fn patternsFrom(source String) Result<String, String> {
     readAll(source)
 }
 
-fn readGrepOptions(tool Compressed, given texts.List) GrepRequest {
-    var request = GrepRequest {
-        Arguments = texts.NewList()
-        Operands = texts.NewList()
-        HavePattern = false
-        ListMatches = false
-        ListMisses = false
-        NoFilename = false
-        WithFilename = false
-        PatternFile = ""
-        Stop = -1
+fn readGrepOptions(tool packedTool, given texts.List) grepRequest {
+    var request = grepRequest {
+        arguments = texts.NewList()
+        operands = texts.NewList()
+        havePattern = false
+        listMatches = false
+        listMisses = false
+        noFilename = false
+        withFilename = false
+        patternFile = ""
+        stop = -1
     }
     var carry = ""
     var at = 0
@@ -371,8 +371,8 @@ fn readGrepOptions(tool Compressed, given texts.List) GrepRequest {
         }
         if takesArgument(option) {
             if at >= given.Len() {
-                errorLine(tool.Shown + ": " + option + " option requires an argument")
-                request.Stop = 2
+                errorLine(tool.shown + ": " + option + " option requires an argument")
+                request.stop = 2
                 return request
             }
             argument = text.Copy(given.At(at))
@@ -391,16 +391,16 @@ fn readGrepOptions(tool Compressed, given texts.List) GrepRequest {
         }
         if option == "--" {
             while at < given.Len() {
-                request.Operands.Append(text.Copy(given.At(at)))
+                request.operands.Append(text.Copy(given.At(at)))
                 at += 1
             }
             break
         }
         if !text.StartsWith(option, "-") || option == "-" {
-            request.Operands.Append(text.Copy(option))
+            request.operands.Append(text.Copy(option))
             if isSet("POSIXLY_CORRECT") {
                 while at < given.Len() {
-                    request.Operands.Append(text.Copy(given.At(at)))
+                    request.operands.Append(text.Copy(given.At(at)))
                     at += 1
                 }
                 break
@@ -408,68 +408,68 @@ fn readGrepOptions(tool Compressed, given texts.List) GrepRequest {
             continue
         }
         if unsupportedGrepOption(option) {
-            errorLine(tool.Shown + ": " + option + ": option not supported")
-            request.Stop = 2
+            errorLine(tool.shown + ": " + option + ": option not supported")
+            request.stop = 2
             return request
         }
         if text.StartsWith(option, "-e") || text.StartsWith(option, "--reg") {
-            request.HavePattern = true
+            request.havePattern = true
         }
         if option == "-f" || option == "--file" {
             if !isRegularFile(argument) {
                 if !keepPatterns(&request, argument) {
-                    request.Stop = 2
+                    request.stop = 2
                     return request
                 }
                 continue
             }
-            request.HavePattern = true
+            request.havePattern = true
         }
         if isPrefixOf(option, "--help", 3) {
             out(grepHelp(tool))
-            request.Stop = 0
+            request.stop = 0
             return request
         }
         if option == "-H" || isPrefixOf(option, "--with-filename", 4) {
-            request.WithFilename = true
+            request.withFilename = true
             continue
         }
         if option == "-l" || text.StartsWith(option, "--files-with-") {
-            request.ListMatches = true
+            request.listMatches = true
         }
         if option == "-L" || text.StartsWith(option, "--files-witho") {
-            request.ListMisses = true
+            request.listMisses = true
         }
         if option == "-h" || text.StartsWith(option, "--no-f") {
-            request.NoFilename = true
+            request.noFilename = true
         }
         if option == "-V" || isPrefixOf(option, "--version", 3) {
             out(grepVersion(tool))
-            request.Stop = 0
+            request.stop = 0
             return request
         }
-        request.Arguments.Append(text.Copy(option))
+        request.arguments.Append(text.Copy(option))
         if hasArgument {
-            request.Arguments.Append(text.Copy(argument))
+            request.arguments.Append(text.Copy(argument))
         }
     }
-    if request.PatternFile != "" {
-        request.Arguments.Append("-f")
-        request.Arguments.Append(text.Copy(request.PatternFile))
-        request.HavePattern = true
+    if request.patternFile != "" {
+        request.arguments.Append("-f")
+        request.arguments.Append(text.Copy(request.patternFile))
+        request.havePattern = true
     }
     request
 }
 
-fn grepProgram(tool Compressed) texts.List {
+fn grepProgram(tool packedTool) texts.List {
     var program = programFrom("GREP", "grep")
-    if tool.Family == "z" && !isSet("GREP") {
+    if tool.family == "z" && !isSet("GREP") {
         program = list("/usr/bin/grep")
     }
-    if tool.Operation == "egrep" {
+    if tool.operation == "egrep" {
         program.Append("-E")
     }
-    if tool.Operation == "fgrep" {
+    if tool.operation == "fgrep" {
         program.Append("-F")
     }
     program
@@ -504,17 +504,17 @@ fn mergeStatus(current i32, code i32) i32 {
 }
 
 // zgrep and its relatives: grep through the uncompressed contents.
-fn compressedGrep(tool Compressed, given texts.List) i32 {
+fn compressedGrep(tool packedTool, given texts.List) i32 {
     const request = readGrepOptions(tool, given)
-    if request.Stop >= 0 {
-        removeScratch(request.PatternFile)
-        return request.Stop
+    if request.stop >= 0 {
+        removeScratch(request.patternFile)
+        return request.stop
     }
-    var operands = cloned(request.Operands)
-    var arguments = cloned(request.Arguments)
-    if !request.HavePattern {
+    var operands = cloned(request.operands)
+    var arguments = cloned(request.arguments)
+    if !request.havePattern {
         if operands.Len() == 0 {
-            errorLine(tool.Shown + ": missing pattern; try `" + tool.Shown + " --help' for help")
+            errorLine(tool.shown + ": missing pattern; try `" + tool.shown + " --help' for help")
             return 2
         }
         arguments.Append("--")
@@ -524,8 +524,8 @@ fn compressedGrep(tool Compressed, given texts.List) i32 {
     if operands.Len() == 0 {
         operands.Append("-")
     }
-    var withFilename = request.WithFilename
-    if operands.Len() > 1 && !request.NoFilename {
+    var withFilename = request.withFilename
+    if operands.Len() > 1 && !request.noFilename {
         withFilename = true
     }
     var program = grepProgram(tool)
@@ -541,33 +541,33 @@ fn compressedGrep(tool Compressed, given texts.List) i32 {
         result = mergeStatus(result, code)
         if result >= 126 break
     }
-    removeScratch(request.PatternFile)
+    removeScratch(request.patternFile)
     result
 }
 
 fn grepFile(
-    tool Compressed,
-    request GrepRequest,
+    tool packedTool,
+    request grepRequest,
     program texts.List,
     arguments texts.List,
     file String
 ) i32 {
     var consumer = cloned(program)
-    if !request.ListMatches && !request.ListMisses && file != "-" {
+    if !request.listMatches && !request.listMisses && file != "-" {
         consumer.Append("--label")
         consumer.Append(text.Copy(file))
     }
     consumer = joined(consumer, arguments)
     var output = ""
-    if request.ListMatches || request.ListMisses {
+    if request.listMatches || request.listMisses {
         output = "/dev/null"
     }
-    const status = decompressInto(tool.Family, file, consumer, output)
+    const status = decompressInto(tool.family, file, consumer, output)
     var code = fileStatus(status)
-    if request.ListMatches && status.Consumer == 0 {
+    if request.listMatches && status.Consumer == 0 {
         out(file)
     }
-    if request.ListMisses {
+    if request.listMisses {
         if status.Consumer == 1 {
             out(file)
             return 0

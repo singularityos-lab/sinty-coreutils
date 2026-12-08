@@ -6,9 +6,9 @@ import std.text
 import texts
 
 // What a command printed and how it ended.
-struct Captured {
-    Code i32
-    Output String
+struct capturedRun {
+    code i32
+    output String
 }
 
 fn words(line String) texts.List {
@@ -16,13 +16,13 @@ fn words(line String) texts.List {
 }
 
 // Runs a command quietly and keeps its standard output.
-fn captured(arguments texts.List) Captured {
+fn captured(arguments texts.List) capturedRun {
     const made = command(arguments.At(0), tail(arguments))
     match made {
         Ok(found): {
             var running = found
             const finished = running.Capture() else {
-                return Captured { Code = 127 Output = "" }
+                return capturedRun { code = 127 output = "" }
             }
             var output = ""
             match finished.StdoutText() {
@@ -31,15 +31,15 @@ fn captured(arguments texts.List) Captured {
                 }
                 Err(_): {}
             }
-            Captured { Code = finished.ExitCode Output = output }
+            capturedRun { code = finished.ExitCode output = output }
         }
-        Err(_): Captured { Code = 127 Output = "" }
+        Err(_): capturedRun { code = 127 output = "" }
     }
 }
 
 fn capturedText(line String) String {
     const result = captured(words(line))
-    text.Copy(result.Output)
+    text.Copy(result.output)
 }
 
 // Prints a command the way wg-quick's cmd does, then runs it.
@@ -160,7 +160,7 @@ fn routeMtu(output String) u64 {
     show.Append("show")
     show.Append("dev")
     show.Append(text.Copy(device))
-    mtuIn(captured(show).Output)
+    mtuIn(captured(show).output)
 }
 
 // The host of an endpoint written host:port or [host]:port.
@@ -190,28 +190,28 @@ fn endpointHost(endpoint String) String {
     value
 }
 
-fn wgShow(wg WgQuick, what String) Captured {
+fn wgShow(wg wgQuickState, what String) capturedRun {
     var show = list("wg")
     show.Append("show")
-    show.Append(text.Copy(wg.Interface))
+    show.Append(text.Copy(wg.interfaceName))
     show.Append(text.Copy(what))
     captured(show)
 }
 
-fn setMtuUp(wg WgQuick) i32 {
-    if wg.Mtu != "" {
+fn setMtuUp(wg wgQuickState) i32 {
+    if wg.mtu != "" {
         var set = list("ip")
         set.Append("link")
         set.Append("set")
         set.Append("mtu")
-        set.Append(text.Copy(wg.Mtu))
+        set.Append(text.Copy(wg.mtu))
         set.Append("up")
         set.Append("dev")
-        set.Append(text.Copy(wg.Interface))
+        set.Append(text.Copy(wg.interfaceName))
         return logged(set)
     }
     var mtu u64 = 0
-    const endpoints = texts.Lines(wgShow(wg, "endpoints").Output)
+    const endpoints = texts.Lines(wgShow(wg, "endpoints").output)
     var index = 0
     while index < endpoints.Len() {
         const fields = texts.Fields(endpoints.At(index))
@@ -223,7 +223,7 @@ fn setMtuUp(wg WgQuick) i32 {
         get.Append("route")
         get.Append("get")
         get.Append(text.Copy(host))
-        const found = routeMtu(captured(get).Output)
+        const found = routeMtu(captured(get).output)
         if found > mtu {
             mtu = found
         }
@@ -247,7 +247,7 @@ fn setMtuUp(wg WgQuick) i32 {
     set.Append(decimalText(mtu - 80))
     set.Append("up")
     set.Append("dev")
-    set.Append(text.Copy(wg.Interface))
+    set.Append(text.Copy(wg.interfaceName))
     logged(set)
 }
 
@@ -277,43 +277,43 @@ fn resolvconfPrefix() String {
     ""
 }
 
-fn setDns(&wg WgQuick) i32 {
-    if wg.Dns.Len() == 0 return 0
+fn setDns(&wg wgQuickState) i32 {
+    if wg.dns.Len() == 0 return 0
     var input = ""
     var index = 0
-    while index < wg.Dns.Len() {
-        input = input + "nameserver " + wg.Dns.At(index) + "\n"
+    while index < wg.dns.Len() {
+        input = input + "nameserver " + wg.dns.At(index) + "\n"
         index += 1
     }
-    if wg.DnsSearch.Len() > 0 {
-        input = input + "search " + texts.Join(wg.DnsSearch, " ") + "\n"
+    if wg.dnsSearch.Len() > 0 {
+        input = input + "search " + texts.Join(wg.dnsSearch, " ") + "\n"
     }
     var add = list("resolvconf")
     add.Append("-a")
-    add.Append(resolvconfPrefix() + wg.Interface)
+    add.Append(resolvconfPrefix() + wg.interfaceName)
     add.Append("-m")
     add.Append("0")
     add.Append("-x")
     const code = loggedWithInput(add, input)
     if code != 0 return code
-    wg.HaveSetDns = true
+    wg.haveSetDns = true
     0
 }
 
-fn unsetDns(wg WgQuick) i32 {
-    if wg.Dns.Len() == 0 return 0
+fn unsetDns(wg wgQuickState) i32 {
+    if wg.dns.Len() == 0 return 0
     var remove = list("resolvconf")
     remove.Append("-d")
-    remove.Append(resolvconfPrefix() + wg.Interface)
+    remove.Append(resolvconfPrefix() + wg.interfaceName)
     remove.Append("-f")
     logged(remove)
 }
 
 // The firewall mark wg reports, in decimal, or nothing when it is off.
-fn fwmark(wg WgQuick) String {
+fn fwmark(wg wgQuickState) String {
     const shown = wgShow(wg, "fwmark")
-    if shown.Code != 0 return ""
-    const value = texts.Trim(shown.Output)
+    if shown.code != 0 return ""
+    const value = texts.Trim(shown.output)
     if value == "" || value == "off" return ""
     decimalText(integer(value))
 }
@@ -323,17 +323,17 @@ fn routeTableUsed(table u64) bool {
         texts.Trim(capturedText("ip -6 route show table " + decimalText(table))) != ""
 }
 
-fn addRoute(&wg WgQuick, network String) i32 {
+fn addRoute(&wg wgQuickState, network String) i32 {
     var family = "-4"
     if text.Contains(network, ":") {
         family = "-6"
     }
-    if wg.Table == "off" return 0
-    if wg.Table != "" && wg.Table != "auto" {
-        return logged(words("ip " + family + " route add " + network + " dev " + wg.Interface + " table " + wg.Table))
+    if wg.table == "off" return 0
+    if wg.table != "" && wg.table != "auto" {
+        return logged(words("ip " + family + " route add " + network + " dev " + wg.interfaceName + " table " + wg.table))
     }
     if text.EndsWith(network, "/0") return addDefault(&wg, network)
-    const present = capturedText("ip " + family + " route show dev " + wg.Interface + " match " + network)
+    const present = capturedText("ip " + family + " route show dev " + wg.interfaceName + " match " + network)
     if texts.Trim(present) != "" return 0
-    logged(words("ip " + family + " route add " + network + " dev " + wg.Interface))
+    logged(words("ip " + family + " route add " + network + " dev " + wg.interfaceName))
 }

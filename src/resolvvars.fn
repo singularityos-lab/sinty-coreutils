@@ -5,21 +5,21 @@ import texts
 
 // What resolvconf -v prints: the domain, search list and name servers
 // merged from every interface.
-struct ResolvVars {
-    Domain texts.List
-    Domains texts.List
-    Search texts.List
-    Nameservers texts.List
-    Local texts.List
+struct resolvVars {
+    domain texts.List
+    domains texts.List
+    search texts.List
+    nameservers texts.List
+    localEntries texts.List
 }
 
-fn emptyVars() ResolvVars {
-    ResolvVars {
-        Domain = texts.NewList()
-        Domains = texts.NewList()
-        Search = texts.NewList()
-        Nameservers = texts.NewList()
-        Local = texts.NewList()
+fn emptyVars() resolvVars {
+    resolvVars {
+        domain = texts.NewList()
+        domains = texts.NewList()
+        search = texts.NewList()
+        nameservers = texts.NewList()
+        localEntries = texts.NewList()
     }
 }
 
@@ -44,8 +44,8 @@ fn resolvStrip(line String) String {
     texts.Join(kept, " ")
 }
 
-fn privateInterface(resolver Resolver, name String) bool {
-    const public = texts.Fields(setting(resolver.Settings, "public_interfaces", ""))
+fn privateInterface(resolver resolverState, name String) bool {
+    const public = texts.Fields(setting(resolver.settings, "public_interfaces", ""))
     var index = 0
     while index < public.Len() {
         const p = public.At(index)
@@ -53,7 +53,7 @@ fn privateInterface(resolver Resolver, name String) bool {
         if name == p || text.StartsWith(name, p + ":") return false
     }
     if existsIn(privateDir(resolver), name) return true
-    const private = texts.Fields(setting(resolver.Settings, "private_interfaces", ""))
+    const private = texts.Fields(setting(resolver.settings, "private_interfaces", ""))
     index = 0
     while index < private.Len() {
         const p = private.At(index)
@@ -64,8 +64,8 @@ fn privateInterface(resolver Resolver, name String) bool {
 }
 
 // Reads resolv.conf blocks the way parse_resolv does, adding to vars.
-fn parseResolv(resolver Resolver, &vars ResolvVars, content String) void {
-    const localPatterns = texts.Fields(resolver.LocalNameservers)
+fn parseResolv(resolver resolverState, &vars resolvVars, content String) void {
+    const localPatterns = texts.Fields(resolver.localNameservers)
     var domainSeen = false
     var fresh = true
     var servers = texts.NewList()
@@ -86,7 +86,7 @@ fn parseResolv(resolver Resolver, &vars ResolvVars, content String) void {
         }
         if text.StartsWith(line, "nameserver ") {
             if matchesAny(localPatterns, stripped) {
-                appendWords(&vars.Local, stripped)
+                appendWords(&vars.localEntries, stripped)
                 continue
             }
             appendWords(&servers, stripped)
@@ -96,7 +96,7 @@ fn parseResolv(resolver Resolver, &vars ResolvVars, content String) void {
             search = text.Copy(stripped)
             if !domainSeen {
                 domainSeen = true
-                vars.Domain = texts.Fields(stripped)
+                vars.domain = texts.Fields(stripped)
             }
             continue
         }
@@ -110,13 +110,13 @@ fn parseResolv(resolver Resolver, &vars ResolvVars, content String) void {
             const domains = texts.Fields(search)
             var at = 0
             while at < domains.Len() {
-                vars.Domains.Append(domains.At(at) + ":" + joinedServers)
+                vars.domains.Append(domains.At(at) + ":" + joinedServers)
                 at += 1
             }
         }
-        appendWords(&vars.Search, search)
+        appendWords(&vars.search, search)
         if !private {
-            vars.Nameservers = joined(vars.Nameservers, servers)
+            vars.nameservers = joined(vars.nameservers, servers)
         }
         servers = texts.NewList()
         search = ""
@@ -143,9 +143,9 @@ fn ruleParts(rule String) texts.List {
 
 // Rewrites "keyword value" lines with the replace and replace_sub rules,
 // and normalises every line to one blank after the keyword.
-fn replaceLines(resolver Resolver, content String) String {
-    const whole = texts.Fields(setting(resolver.Settings, "replace", ""))
-    const parts = texts.Fields(setting(resolver.Settings, "replace_sub", ""))
+fn replaceLines(resolver resolverState, content String) String {
+    const whole = texts.Fields(setting(resolver.settings, "replace", ""))
+    const parts = texts.Fields(setting(resolver.settings, "replace_sub", ""))
     var builder = text.NewBuilder()
     const lines = texts.Lines(content)
     var index = 0
@@ -205,14 +205,14 @@ fn configuredBlock(servers String, search String) String {
     block + "\n"
 }
 
-fn mergedDomains(resolver Resolver, vars ResolvVars) texts.List {
-    const domainBlacklist = setting(resolver.Settings, "domain_blacklist", "")
-    const serverBlacklist = texts.Fields(resolver.NameServerBlacklist)
+fn mergedDomains(resolver resolverState, vars resolvVars) texts.List {
+    const domainBlacklist = setting(resolver.settings, "domain_blacklist", "")
+    const serverBlacklist = texts.Fields(resolver.nameServerBlacklist)
     var merged = texts.NewList()
     var seen = texts.NewList()
     var index = 0
-    while index < vars.Domains.Len() {
-        const entry = vars.Domains.At(index)
+    while index < vars.domains.Len() {
+        const entry = vars.domains.At(index)
         index += 1
         const name = texts.Split(entry, 58).At(0)
         if withoutMatches(domainBlacklist, list(name)).Len() == 0 continue
@@ -220,8 +220,8 @@ fn mergedDomains(resolver Resolver, vars ResolvVars) texts.List {
         seen.Append(text.Copy(name))
         var servers = texts.NewList()
         var at = 0
-        while at < vars.Domains.Len() {
-            const other = vars.Domains.At(at)
+        while at < vars.domains.Len() {
+            const other = vars.domains.At(at)
             at += 1
             const pieces = texts.Split(other, 58)
             if pieces.At(0) != name continue
@@ -251,41 +251,41 @@ fn afterColon(entry String) String {
 
 // make_vars: the merged variables, from configuration only when
 // configurationOnly is set, as -V asks.
-fn makeVars(resolver Resolver, patterns String, configurationOnly bool) ResolvVars {
+fn makeVars(resolver resolverState, patterns String, configurationOnly bool) resolvVars {
     var vars = emptyVars()
-    const prepend = setting(resolver.Settings, "name_servers", "")
-    const prependSearch = setting(resolver.Settings, "search_domains", "")
+    const prepend = setting(resolver.settings, "name_servers", "")
+    const prependSearch = setting(resolver.settings, "search_domains", "")
     if prepend + prependSearch != "" {
         parseResolv(resolver, &vars, configuredBlock(prepend, prependSearch))
     }
     if !configurationOnly {
         var probe = copyResolver(resolver)
-        probe.Exclusive = "1"
-        if listResolv(probe, true, patterns).Code != 0 {
-            probe.Exclusive = "0"
+        probe.exclusive = "1"
+        if listResolv(probe, true, patterns).code != 0 {
+            probe.exclusive = "0"
         }
         const listed = listResolv(probe, false, patterns)
-        parseResolv(resolver, &vars, replaceLines(resolver, listed.Output))
+        parseResolv(resolver, &vars, replaceLines(resolver, listed.output))
     }
-    const append = setting(resolver.Settings, "name_servers_append", "")
-    const appendSearch = setting(resolver.Settings, "search_domains_append", "")
+    const append = setting(resolver.settings, "name_servers_append", "")
+    const appendSearch = setting(resolver.settings, "search_domains_append", "")
     if append + appendSearch != "" {
         parseResolv(resolver, &vars, configuredBlock(append, appendSearch))
     }
-    const domainBlacklist = setting(resolver.Settings, "domain_blacklist", "")
-    ResolvVars {
-        Domain = withoutMatches(domainBlacklist, vars.Domain)
-        Domains = mergedDomains(resolver, vars)
-        Search = withoutMatches(domainBlacklist, uniqueWords(vars.Search))
-        Nameservers = withoutMatches(resolver.NameServerBlacklist, uniqueWords(vars.Nameservers))
-        Local = withoutMatches(resolver.NameServerBlacklist, uniqueWords(vars.Local))
+    const domainBlacklist = setting(resolver.settings, "domain_blacklist", "")
+    resolvVars {
+        domain = withoutMatches(domainBlacklist, vars.domain)
+        domains = mergedDomains(resolver, vars)
+        search = withoutMatches(domainBlacklist, uniqueWords(vars.search))
+        nameservers = withoutMatches(resolver.nameServerBlacklist, uniqueWords(vars.nameservers))
+        localEntries = withoutMatches(resolver.nameServerBlacklist, uniqueWords(vars.localEntries))
     }
 }
 
-fn printVars(vars ResolvVars) void {
-    out("DOMAIN='" + texts.Join(vars.Domain, " ") + "'")
-    out("SEARCH='" + texts.Join(vars.Search, " ") + "'")
-    out("NAMESERVERS='" + texts.Join(vars.Nameservers, " ") + "'")
-    out("LOCALNAMESERVERS='" + texts.Join(vars.Local, " ") + "'")
-    out("DOMAINS='" + texts.Join(vars.Domains, " ") + "'")
+fn printVars(vars resolvVars) void {
+    out("DOMAIN='" + texts.Join(vars.domain, " ") + "'")
+    out("SEARCH='" + texts.Join(vars.search, " ") + "'")
+    out("NAMESERVERS='" + texts.Join(vars.nameservers, " ") + "'")
+    out("LOCALNAMESERVERS='" + texts.Join(vars.localEntries, " ") + "'")
+    out("DOMAINS='" + texts.Join(vars.domains, " ") + "'")
 }

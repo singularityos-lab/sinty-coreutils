@@ -7,10 +7,10 @@ import texts
 
 // Runs hook snippets with %i expanded to the interface, each in its own
 // shell, stopping at the first that fails.
-fn executeHooks(wg WgQuick, hooks texts.List) i32 {
+fn executeHooks(wg wgQuickState, hooks texts.List) i32 {
     var index = 0
     while index < hooks.Len() {
-        const hook = texts.Replace(hooks.At(index), "%i", wg.Interface)
+        const hook = texts.Replace(hooks.At(index), "%i", wg.interfaceName)
         index += 1
         errorLine("[#] " + hook)
         var shell = list("-c")
@@ -21,8 +21,8 @@ fn executeHooks(wg WgQuick, hooks texts.List) i32 {
     0
 }
 
-fn addInterfaceLink(wg WgQuick) i32 {
-    const code = logged(words("ip link add dev " + wg.Interface + " type wireguard"))
+fn addInterfaceLink(wg wgQuickState) i32 {
+    const code = logged(words("ip link add dev " + wg.interfaceName + " type wireguard"))
     if code == 0 return 0
     var userspace = variable("WG_QUICK_USERSPACE_IMPLEMENTATION")
     if userspace == "" {
@@ -31,15 +31,15 @@ fn addInterfaceLink(wg WgQuick) i32 {
     if pathExists("/sys/module/wireguard") || !hasProgram(userspace) return code
     errorLine("[!] Missing WireGuard kernel module. Falling back to slow userspace implementation.")
     var start = list(userspace)
-    start.Append(text.Copy(wg.Interface))
+    start.Append(text.Copy(wg.interfaceName))
     logged(start)
 }
 
 // The allowed IPs of every peer, most specific first, as sort -nr -k 2
 // -t / orders them.
-fn allowedNetworks(wg WgQuick) texts.List {
+fn allowedNetworks(wg wgQuickState) texts.List {
     var found = texts.NewList()
-    const lines = texts.Lines(wgShow(wg, "allowed-ips").Output)
+    const lines = texts.Lines(wgShow(wg, "allowed-ips").output)
     var index = 0
     while index < lines.Len() {
         const fields = texts.Fields(lines.At(index))
@@ -97,9 +97,9 @@ fn networkBefore(first String, second String) bool {
     bytesAfter(first, second)
 }
 
-fn wgUp(&wg WgQuick) i32 {
-    const shown = capturedText("ip link show dev " + wg.Interface)
-    if texts.Trim(shown) != "" return wgDie(wg, "`" + wg.Interface + "' already exists")
+fn wgUp(&wg wgQuickState) i32 {
+    const shown = capturedText("ip link show dev " + wg.interfaceName)
+    if texts.Trim(shown) != "" return wgDie(wg, "`" + wg.interfaceName + "' already exists")
     var code = addInterfaceLink(wg)
     if code == 0 {
         code = upSteps(&wg)
@@ -109,18 +109,18 @@ fn wgUp(&wg WgQuick) i32 {
     code
 }
 
-fn upSteps(&wg WgQuick) i32 {
-    var code = executeHooks(wg, wg.PreUp)
+fn upSteps(&wg wgQuickState) i32 {
+    var code = executeHooks(wg, wg.preUp)
     if code != 0 return code
     var set = list("wg")
     set.Append("setconf")
-    set.Append(text.Copy(wg.Interface))
+    set.Append(text.Copy(wg.interfaceName))
     set.Append("/dev/fd/63")
-    code = loggedWithFile(set, wg.WgConfig + "\n")
+    code = loggedWithFile(set, wg.wgConfig + "\n")
     if code != 0 return code
     var index = 0
-    while index < wg.Addresses.Len() {
-        const address = wg.Addresses.At(index)
+    while index < wg.addresses.Len() {
+        const address = wg.addresses.At(index)
         index += 1
         var family = "-4"
         if text.Contains(address, ":") {
@@ -132,7 +132,7 @@ fn upSteps(&wg WgQuick) i32 {
         add.Append("add")
         add.Append(text.Copy(address))
         add.Append("dev")
-        add.Append(text.Copy(wg.Interface))
+        add.Append(text.Copy(wg.interfaceName))
         code = logged(add)
         if code != 0 return code
     }
@@ -147,19 +147,19 @@ fn upSteps(&wg WgQuick) i32 {
         index += 1
         if code != 0 return code
     }
-    executeHooks(wg, wg.PostUp)
+    executeHooks(wg, wg.postUp)
 }
 
-fn isWireguardInterface(wg WgQuick) bool {
+fn isWireguardInterface(wg wgQuickState) bool {
     const shown = capturedText("wg show interfaces")
-    texts.Fields(shown).Contains(wg.Interface)
+    texts.Fields(shown).Contains(wg.interfaceName)
 }
 
-fn wgDown(wg WgQuick) i32 {
-    if !isWireguardInterface(wg) return wgDie(wg, "`" + wg.Interface + "' is not a WireGuard interface")
-    var code = executeHooks(wg, wg.PreDown)
+fn wgDown(wg wgQuickState) i32 {
+    if !isWireguardInterface(wg) return wgDie(wg, "`" + wg.interfaceName + "' is not a WireGuard interface")
+    var code = executeHooks(wg, wg.preDown)
     if code != 0 return code
-    if wg.SaveConfig {
+    if wg.saveConfig {
         code = saveConfig(wg)
         if code != 0 return code
     }
@@ -167,29 +167,29 @@ fn wgDown(wg WgQuick) i32 {
     if code != 0 return code
     discard unsetDns(wg)
     discard removeFirewall(wg)
-    executeHooks(wg, wg.PostDown)
+    executeHooks(wg, wg.postDown)
 }
 
 // The configuration as the interface runs now, with the wg-quick keys
 // put back into its [Interface] section.
-fn saveConfig(wg WgQuick) i32 {
+fn saveConfig(wg wgQuickState) i32 {
     var section = "[Interface]\n"
-    const brief = texts.Fields(capturedText("ip -all -brief address show dev " + wg.Interface))
-    if brief.Len() > 2 && brief.At(0) == wg.Interface {
+    const brief = texts.Fields(capturedText("ip -all -brief address show dev " + wg.interfaceName))
+    if brief.Len() > 2 && brief.At(0) == wg.interfaceName {
         var index = 2
         while index < brief.Len() {
             section = section + "Address = " + brief.At(index) + "\n"
             index += 1
         }
     }
-    var listed = captured(words("resolvconf -l " + resolvconfPrefix() + wg.Interface))
-    if listed.Code != 0 {
-        listed = Captured {
-            Code = 0
-            Output = contentOrEmpty("/etc/resolvconf/run/interface/" + resolvconfPrefix() + wg.Interface)
+    var listed = captured(words("resolvconf -l " + resolvconfPrefix() + wg.interfaceName))
+    if listed.code != 0 {
+        listed = capturedRun {
+            code = 0
+            output = contentOrEmpty("/etc/resolvconf/run/interface/" + resolvconfPrefix() + wg.interfaceName)
         }
     }
-    const lines = texts.Lines(listed.Output)
+    const lines = texts.Lines(listed.output)
     var index = 0
     while index < lines.Len() {
         const fields = texts.Fields(lines.At(index))
@@ -198,28 +198,28 @@ fn saveConfig(wg WgQuick) i32 {
             section = section + "DNS = " + fields.At(1) + "\n"
         }
     }
-    if wg.Mtu != "" {
-        const mtu = mtuIn(capturedText("ip link show dev " + wg.Interface))
+    if wg.mtu != "" {
+        const mtu = mtuIn(capturedText("ip link show dev " + wg.interfaceName))
         if mtu > 0 {
             section = section + "MTU = " + decimalText(mtu) + "\n"
         }
     }
-    if wg.Table != "" {
-        section = section + "Table = " + wg.Table + "\n"
+    if wg.table != "" {
+        section = section + "Table = " + wg.table + "\n"
     }
-    if wg.SaveConfig {
+    if wg.saveConfig {
         section = section + "SaveConfig = true\n"
     }
-    section = section + hookLines("PreUp", wg.PreUp) + hookLines("PostUp", wg.PostUp)
-    section = section + hookLines("PreDown", wg.PreDown) + hookLines("PostDown", wg.PostDown)
-    errorLine("[#] wg showconf " + wg.Interface)
-    const current = captured(words("wg showconf " + wg.Interface))
-    if current.Code != 0 return current.Code
-    const updated = replaceFirst(Chomped(current.Output), "[Interface]\n", section) + "\n"
-    const temporary = wg.ConfigFile + ".tmp"
+    section = section + hookLines("PreUp", wg.preUp) + hookLines("PostUp", wg.postUp)
+    section = section + hookLines("PreDown", wg.preDown) + hookLines("PostDown", wg.postDown)
+    errorLine("[#] wg showconf " + wg.interfaceName)
+    const current = captured(words("wg showconf " + wg.interfaceName))
+    if current.code != 0 return current.code
+    const updated = replaceFirst(Chomped(current.output), "[Interface]\n", section) + "\n"
+    const temporary = wg.configFile + ".tmp"
     if !writePrivateText(temporary, updated) return wgDie(wg, "Could not write configuration file")
     linux.Sync()
-    const moved = fs.Replace(temporary, wg.ConfigFile)
+    const moved = fs.Replace(temporary, wg.configFile)
     match moved {
         Ok: 0
         Err(_): {
@@ -241,13 +241,13 @@ fn hookLines(key String, hooks texts.List) String {
 
 // Asks for root through sudo, as auto_su does, by running this program
 // again with the same arguments.
-fn becomeRoot(wg WgQuick, given texts.List) i32 {
+fn becomeRoot(wg wgQuickState, given texts.List) i32 {
     if linux.User() == 0 return -1
     const self = linux.ResolvePath("/proc/self/exe") else {
         return wgDie(wg, "cannot find itself")
     }
     var arguments = list("-p")
-    arguments.Append(wg.Program + " must be run as root. Please enter the password for %u to continue: ")
+    arguments.Append(wg.program + " must be run as root. Please enter the password for %u to continue: ")
     arguments.Append("--")
     arguments.Append(text.Copy(self))
     arguments.Append("wg-quick")
@@ -261,7 +261,7 @@ fn wgQuick(shown String, given texts.List) i32 {
     if given.Len() == 1 {
         const asked = given.At(0)
         if asked == "--help" || asked == "-h" || asked == "help" {
-            wgUsage(wg.Program)
+            wgUsage(wg.program)
             return 0
         }
     }
@@ -270,7 +270,7 @@ fn wgQuick(shown String, given texts.List) i32 {
     verbs.Append("save")
     verbs.Append("strip")
     if given.Len() != 2 || !verbs.Contains(given.At(0)) {
-        wgUsage(wg.Program)
+        wgUsage(wg.program)
         return 1
     }
     const root = becomeRoot(wg, given)
@@ -281,10 +281,10 @@ fn wgQuick(shown String, given texts.List) i32 {
     if verb == "up" return wgUp(&wg)
     if verb == "down" return wgDown(wg)
     if verb == "save" {
-        if !isWireguardInterface(wg) return wgDie(wg, "`" + wg.Interface + "' is not a WireGuard interface")
+        if !isWireguardInterface(wg) return wgDie(wg, "`" + wg.interfaceName + "' is not a WireGuard interface")
         return saveConfig(wg)
     }
-    out(wg.WgConfig)
+    out(wg.wgConfig)
     0
 }
 
