@@ -26,7 +26,7 @@ jobs:
       - name: Install Foundation SDK
         uses: mirkobrombin/setup-foundation@b5c53478b1353a7138d07eb72bd785d2f309b5d3
         with:
-          foundation-version: 1.4.1
+          foundation-version: 1.7.1
 
       - name: Checkout Foundation Build
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
