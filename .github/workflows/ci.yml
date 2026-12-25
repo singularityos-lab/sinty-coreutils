@@ -17,7 +17,13 @@ jobs:
   linux:
     name: Linux
     runs-on: ubuntu-24.04
+    container: debian:13
     steps:
+      - name: Install the build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git libssl-dev python3 xz-utils
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
